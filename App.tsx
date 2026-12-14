@@ -1,7 +1,8 @@
 import { StatusBar } from 'expo-status-bar';
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { fetchAll, searchPlaces, type Place, type SourceForecast } from './src/sources';
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './src/consensus';
 import { wx } from './src/weatherCodes';
@@ -18,6 +19,14 @@ const dayName = (date: string, i: number) =>
 const hourName = (t: string) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric' });
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <SkyCast />
+    </SafeAreaProvider>
+  );
+}
+
+function SkyCast() {
   const [place, setPlace] = useState<Place>(DEFAULT);
   const [unit, setUnit] = useState<'F' | 'C'>('F');
   const [sources, setSources] = useState<SourceForecast[]>([]);
