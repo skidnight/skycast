@@ -3,7 +3,9 @@ import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { fetchAll, searchPlaces, type Place, type SourceForecast } from './src/sources';
+import { fetchAlerts, fetchAll, OPTIONAL_SOURCES, searchPlaces, type Alert, type Place, type SourceForecast } from './src/sources';
+import { fetchVerification, type Verification } from './src/verification';
+import { DEFAULT_PREFS, loadPrefs, loadSaved, placeKey, storePrefs, storeSaved, type Prefs } from './src/storage';
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './src/consensus';
 import { wx } from './src/weatherCodes';
 import Radar from './src/Radar';
@@ -11,6 +13,7 @@ import Radar from './src/Radar';
 const DEFAULT: Place = { name: 'Indianapolis', lat: 39.7684, lon: -86.1581, admin1: 'Indiana', country: 'US' };
 type Tab = 'today' | '10day' | 'radar' | 'sources';
 const C = { bg: '#0b1220', card: '#131c2e', line: '#22304a', text: '#e5edf7', dim: '#8ea0bb', accent: '#3b82f6', wet: '#38bdf8' };
+const SEV: Record<string, string> = { Extreme: '#a21caf', Severe: '#dc2626', Moderate: '#ea580c', Minor: '#ca8a04', Unknown: '#64748b' };
 const CONF = { high: '#22c55e', medium: '#eab308', low: '#ef4444', 'n/a': '#64748b' } as const;
 
 const r = (x: number | null | undefined) => (x == null ? '—' : String(Math.round(x)));
@@ -27,8 +30,14 @@ export default function App() {
 }
 
 function SkyCast() {
+  const [ready, setReady] = useState(false);
   const [place, setPlace] = useState<Place>(DEFAULT);
   const [unit, setUnit] = useState<'F' | 'C'>('F');
+  const [weightOn, setWeightOn] = useState(DEFAULT_PREFS.weightByAccuracy);
+  const [saved, setSaved] = useState<Place[]>([]);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [verif, setVerif] = useState<Verification | null>(null);
+  const [verifLoading, setVerifLoading] = useState(false);
   const [sources, setSources] = useState<SourceForecast[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -38,8 +47,16 @@ function SkyCast() {
   const [results, setResults] = useState<Place[]>([]);
 
   const load = useCallback(async () => {
+    if (!ready) return;
     setLoading(true);
     setErr(null);
+    // alerts + verification are secondary: never block or fail the main forecast
+    fetchAlerts(place).then(setAlerts);
+    setVerifLoading(true);
+    fetchVerification(place, { temp: unit })
+      .then(setVerif)
+      .catch(() => setVerif(null))
+      .finally(() => setVerifLoading(false));
     try {
       setSources(await fetchAll(place, { temp: unit }));
     } catch (e: any) {
@@ -47,29 +64,60 @@ function SkyCast() {
     } finally {
       setLoading(false);
     }
-  }, [place, unit]);
+  }, [place, unit, ready]);
   useEffect(() => void load(), [load]);
 
-  // try device location once
+  const goToMyLocation = useCallback(async () => {
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') return;
+      const pos = await Location.getCurrentPositionAsync({});
+      setPlace({ name: 'Current location', lat: pos.coords.latitude, lon: pos.coords.longitude });
+      setDayIdx(0);
+    } catch {}
+  }, []);
+
+  // restore prefs + saved places; fall back to device location on first run
   useEffect(() => {
     (async () => {
-      try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') return;
-        const pos = await Location.getCurrentPositionAsync({});
-        setPlace({ name: 'Current location', lat: pos.coords.latitude, lon: pos.coords.longitude });
-      } catch {}
+      const [prefs, sv] = await Promise.all([loadPrefs(), loadSaved()]);
+      setUnit(prefs.unit);
+      setWeightOn(prefs.weightByAccuracy);
+      setSaved(sv);
+      if (prefs.lastPlace) setPlace(prefs.lastPlace);
+      setReady(true);
+      if (!prefs.lastPlace) goToMyLocation();
     })();
-  }, []);
+  }, [goToMyLocation]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const prefs: Prefs = { unit, weightByAccuracy: weightOn, lastPlace: place.name === 'Current location' ? undefined : place };
+    storePrefs(prefs);
+  }, [ready, unit, weightOn, place]);
+
+  const isSaved = saved.some((p) => placeKey(p) === placeKey(place));
+  const toggleSave = () => {
+    const next = isSaved ? saved.filter((p) => placeKey(p) !== placeKey(place)) : [...saved, place];
+    setSaved(next);
+    storeSaved(next);
+  };
+  const pick = (p: Place) => {
+    setPlace(p);
+    setQuery('');
+    setResults([]);
+    setDayIdx(0);
+  };
 
   useEffect(() => {
     const t = setTimeout(() => searchPlaces(query).then(setResults).catch(() => setResults([])), 300);
     return () => clearTimeout(t);
   }, [query]);
 
-  const days = useMemo(() => consensusDaily(sources, unit), [sources, unit]);
+  const weights = weightOn ? verif?.weights : undefined;
+  const days = useMemo(() => consensusDaily(sources, unit, weights), [sources, unit, weights]);
   const day = days[dayIdx];
-  const hours = useMemo(() => (day ? consensusHourly(sources, day.date) : []), [sources, day]);
+  const hours = useMemo(() => (day ? consensusHourly(sources, day.date, weights) : []), [sources, day, weights]);
 
   return (
     <SafeAreaView style={s.root}>
@@ -79,15 +127,28 @@ function SkyCast() {
           <Text style={s.place}>{place.name}</Text>
           <Text style={s.dim}>{[place.admin1, place.country].filter(Boolean).join(', ') || `${place.lat.toFixed(2)}, ${place.lon.toFixed(2)}`}</Text>
         </View>
+        <Pressable onPress={toggleSave} style={[s.pill, { marginRight: 8 }]} accessibilityLabel={isSaved ? 'Remove saved location' : 'Save location'}>
+          <Text style={[s.pillText, isSaved && { color: '#facc15' }]}>{isSaved ? '★' : '☆'}</Text>
+        </Pressable>
         <Pressable onPress={() => setUnit(unit === 'F' ? 'C' : 'F')} style={s.pill}>
           <Text style={s.pillText}>°{unit}</Text>
         </Pressable>
       </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginTop: 10 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 16 }}>
+        <Pressable onPress={goToMyLocation} style={[s.chip, place.name === 'Current location' && s.chipOn]}>
+          <Text style={[s.small, { color: '#fff' }]}>📍 My location</Text>
+        </Pressable>
+        {saved.map((p) => (
+          <Pressable key={placeKey(p)} onPress={() => pick(p)} style={[s.chip, placeKey(p) === placeKey(place) && s.chipOn]}>
+            <Text style={[s.small, { color: '#fff' }]}>★ {p.name}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
       <TextInput value={query} onChangeText={setQuery} placeholder="Search a city…" placeholderTextColor={C.dim} style={s.search} />
       {results.length > 0 && (
         <View style={s.results}>
           {results.map((p) => (
-            <Pressable key={`${p.lat},${p.lon}`} style={s.resultRow} onPress={() => { setPlace(p); setQuery(''); setResults([]); setDayIdx(0); }}>
+            <Pressable key={`${p.lat},${p.lon}`} style={s.resultRow} onPress={() => pick(p)}>
               <Text style={s.text}>{p.name}</Text>
               <Text style={s.dim}>{[p.admin1, p.country].filter(Boolean).join(', ')}</Text>
             </Pressable>
@@ -111,14 +172,87 @@ function SkyCast() {
         <ScrollView contentContainerStyle={{ padding: 12, gap: 12 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor="#fff" />}>
           {err && <Text style={{ color: CONF.low }}>Couldn't load: {err}</Text>}
           {loading && !days.length && <ActivityIndicator color="#fff" style={{ marginTop: 40 }} />}
+          {alerts.length > 0 && (tab === 'today' || tab === '10day') && <Alerts alerts={alerts} />}
           {day && tab === 'today' && <DailyView days={days} dayIdx={dayIdx} setDayIdx={setDayIdx} hours={hours} unit={unit} />}
           {tab === '10day' && days.map((d, i) => (
             <TenDayRow key={d.date} d={d} i={i} days={days} onPress={() => { setDayIdx(i); setTab('today'); }} />
           ))}
-          {tab === 'sources' && <SourcesView days={days} unit={unit} />}
+          {tab === 'sources' && (
+            <>
+              <SourcesView days={days} unit={unit} />
+              <VerificationCard v={verif} loading={verifLoading} unit={unit} on={weightOn} setOn={setWeightOn} />
+            </>
+          )}
         </ScrollView>
       )}
     </SafeAreaView>
+  );
+}
+
+function Alerts({ alerts }: { alerts: Alert[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <View style={{ gap: 8 }}>
+      {alerts.map((a) => {
+        const c = SEV[a.severity] ?? SEV.Unknown;
+        const isOpen = open === a.id;
+        return (
+          <Pressable key={a.id} onPress={() => setOpen(isOpen ? null : a.id)} style={[s.card, { borderLeftWidth: 4, borderLeftColor: c, paddingVertical: 10 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={{ fontSize: 16 }}>⚠️</Text>
+              <Text style={[s.text, { fontWeight: '700', flex: 1 }]}>{a.event}</Text>
+              <Text style={[s.small, { color: c, fontWeight: '700' }]}>{a.severity.toUpperCase()}</Text>
+            </View>
+            {a.ends && <Text style={[s.dim, { marginTop: 4 }]}>Until {new Date(a.ends).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })} · {a.sender}</Text>}
+            {isOpen ? (
+              <>
+                <Text style={[s.text, { marginTop: 8, lineHeight: 20 }]}>{a.description}</Text>
+                {a.instruction && <Text style={[s.text, { marginTop: 8, lineHeight: 20, fontWeight: '600' }]}>{a.instruction}</Text>}
+              </>
+            ) : (
+              <Text style={[s.small, { color: C.dim, marginTop: 4 }]}>Tap for details</Text>
+            )}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function VerificationCard({ v, loading, unit, on, setOn }: { v: Verification | null; loading: boolean; unit: 'F' | 'C'; on: boolean; setOn: (b: boolean) => void }) {
+  const worst = v ? Math.max(...v.scores.map((x) => x.mae)) : 1;
+  return (
+    <View style={s.card}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <Text style={[s.h2, { flex: 1 }]}>Model accuracy (last 7 days)</Text>
+        {v && (
+          <Pressable onPress={() => setOn(!on)} style={[s.pill, on && { backgroundColor: C.accent, borderColor: C.accent }]}>
+            <Text style={[s.small, { color: '#fff', fontWeight: '600' }]}>{on ? 'Weighting on' : 'Weighting off'}</Text>
+          </Pressable>
+        )}
+      </View>
+      {loading && !v && <ActivityIndicator color="#fff" />}
+      {!loading && !v && <Text style={s.dim}>Not enough recent data to score the models here.</Text>}
+      {v && (
+        <>
+          <Text style={[s.dim, { marginBottom: 6 }]}>
+            Average error of each model's next-day hourly temperature forecast vs {v.truth}. {on ? 'More accurate models count more in the consensus.' : 'All sources count equally.'}
+          </Text>
+          {v.scores.map((x, i) => (
+            <View key={x.id} style={s.srcRow}>
+              <Text style={[s.text, { width: 110 }]}>{i === 0 ? '🏆 ' : ''}{x.name}</Text>
+              <View style={[s.track, { marginHorizontal: 8 }]}>
+                <View style={{ width: `${(x.mae / worst) * 100}%`, height: '100%', backgroundColor: i === 0 ? CONF.high : C.accent, borderRadius: 4 }} />
+              </View>
+              <Text style={[s.small, { width: 64, textAlign: 'right' }]}>±{x.mae.toFixed(1)}°{unit}</Text>
+              <Text style={[s.small, { width: 56, textAlign: 'right', color: C.dim }]}>{x.bias >= 0 ? '+' : ''}{x.bias.toFixed(1)} bias</Text>
+              <Text style={[s.small, { width: 44, textAlign: 'right', color: on ? '#fff' : C.dim }]}>×{v.weights[x.id].toFixed(2)}</Text>
+            </View>
+          ))}
+          <Text style={[s.small, { color: C.dim, marginTop: 6 }]}>Sources without a track record (NWS, MET Norway, keyed APIs) get an average weight of ×1.00.</Text>
+        </>
+      )}
+    </View>
   );
 }
 
@@ -240,8 +374,13 @@ function SourcesView({ days, unit }: { days: ConsensusDay[]; unit: 'F' | 'C' }) 
         <Text style={[s.text, { lineHeight: 20 }]}>
           SkyCast pulls {names.length} independent sources ({names.join(', ')}). Highs/lows use the median, precip chance is the average,
           and the condition is a majority vote. Confidence is based on how far apart the models' highs are and whether they agree on precip.
-          The yellow band on the 10-day bars is the spread of model highs. Radar is live from RainViewer.
+          The yellow band on the 10-day bars is the spread of model highs. Radar is NEXRAD (IEM) in the US, RainViewer elsewhere.
         </Text>
+        {OPTIONAL_SOURCES.filter((o) => !o.enabled).length > 0 && (
+          <Text style={[s.small, { color: C.dim, marginTop: 8 }]}>
+            Optional sources off (no API key): {OPTIONAL_SOURCES.filter((o) => !o.enabled).map((o) => `${o.name} (${o.env})`).join(', ')}.
+          </Text>
+        )}
       </View>
       <View style={s.card}>
         <Text style={s.h2}>Model highs by day (°{unit})</Text>

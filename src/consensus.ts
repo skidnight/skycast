@@ -30,6 +30,25 @@ export function median(xs: number[]): number | null {
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
+// Weighted median: smallest value where cumulative weight reaches half the total.
+export function weightedMedian(pairs: { v: number; w: number }[]): number | null {
+  const ps = pairs.filter((p) => p.w > 0);
+  if (!ps.length) return null;
+  if (ps.every((p) => p.w === ps[0].w)) return median(ps.map((p) => p.v));
+  const s = [...ps].sort((a, b) => a.v - b.v);
+  const total = s.reduce((a, p) => a + p.w, 0);
+  let acc = 0;
+  for (let i = 0; i < s.length; i++) {
+    acc += s[i].w;
+    if (acc > total / 2) return s[i].v;
+    if (acc === total / 2) return (s[i].v + s[i + 1].v) / 2;
+  }
+  return s[s.length - 1].v;
+}
+const weightedMean = (pairs: { v: number; w: number }[]) => {
+  const tw = pairs.reduce((a, p) => a + p.w, 0);
+  return tw > 0 ? pairs.reduce((a, p) => a + p.v * p.w, 0) / tw : null;
+};
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const spread = (xs: number[]): Spread | null => (xs.length ? { min: Math.min(...xs), max: Math.max(...xs), n: xs.length } : null);
 
@@ -49,14 +68,19 @@ function voteCode(codes: number[]): number | null {
   return median(best![1]) != null ? Math.round(median(best![1])!) : null;
 }
 
-export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C'): ConsensusDay[] {
+// weights: source id -> weight from verification (missing = 1, i.e. an average model)
+export type Weights = Record<string, number> | null | undefined;
+const wOf = (w: Weights, id: string) => w?.[id] ?? 1;
+const wpairs = <T,>(rows: T[], val: (r: T) => number | null | undefined, id: (r: T) => string, w: Weights) =>
+  rows.map((r) => ({ v: val(r), w: wOf(w, id(r)) })).filter((p): p is { v: number; w: number } => typeof p.v === 'number' && !isNaN(p.v));
+
+export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', weights?: Weights): ConsensusDay[] {
   const dates = sources.find((s) => s.daily.length >= 10)?.daily.map((d) => d.date) ?? sources[0]?.daily.map((d) => d.date) ?? [];
   const tight = tempUnit === 'F' ? 4 : 2;
   const loose = tempUnit === 'F' ? 8 : 4.5;
   return dates.map((date) => {
     const rows = sources.map((s) => ({ s, d: s.daily.find((x) => x.date === date) })).filter((r) => r.d);
     const his = nums(rows.map((r) => r.d!.hi));
-    const los = nums(rows.map((r) => r.d!.lo));
     const pops = nums(rows.map((r) => r.d!.pop));
     const codes = nums(rows.map((r) => r.d!.code));
     const hiSpread = spread(his);
@@ -70,9 +94,9 @@ export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C'): 
     if (confidence === 'high' && split) confidence = 'medium';
     return {
       date,
-      hi: median(his),
-      lo: median(los),
-      pop: pops.length ? Math.round(mean(pops)!) : null,
+      hi: weightedMedian(wpairs(rows, (r) => r.d!.hi, (r) => r.s.id, weights)),
+      lo: weightedMedian(wpairs(rows, (r) => r.d!.lo, (r) => r.s.id, weights)),
+      pop: pops.length ? Math.round(weightedMean(wpairs(rows, (r) => r.d!.pop, (r) => r.s.id, weights))!) : null,
       precip: median(nums(rows.map((r) => r.d!.precip))),
       wind: median(nums(rows.map((r) => r.d!.wind))),
       code: voteCode(codes),
@@ -87,17 +111,18 @@ export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C'): 
   });
 }
 
-export function consensusHourly(sources: SourceForecast[], date: string): ConsensusHour[] {
+export function consensusHourly(sources: SourceForecast[], date: string, weights?: Weights): ConsensusHour[] {
   const withHourly = sources.filter((s) => s.hourly.length);
   if (!withHourly.length) return [];
   const times = withHourly[0].hourly.map((h) => h.time).filter((t) => t.startsWith(date));
   return times.map((time) => {
-    const hs = withHourly.map((s) => s.hourly.find((h) => h.time === time)).filter(Boolean);
+    const pairs = withHourly.map((s) => ({ s, h: s.hourly.find((h) => h.time === time) })).filter((x) => x.h);
+    const hs = pairs.map((x) => x.h);
     const temps = nums(hs.map((h) => h!.temp));
     const pops = nums(hs.map((h) => h!.pop));
     return {
       time,
-      temp: median(temps),
+      temp: weightedMedian(wpairs(pairs, (x) => x.h!.temp, (x) => x.s.id, weights)),
       tMin: temps.length ? Math.min(...temps) : null,
       tMax: temps.length ? Math.max(...temps) : null,
       pop: pops.length ? Math.round(mean(pops)!) : null,

@@ -1,6 +1,6 @@
 # SkyCast
 
-**One forecast, five weather models.** SkyCast pulls forecasts from ECMWF, GFS, ICON, GEM and the US National Weather Service, combines them into a single consensus forecast, and tells you how confident you can be in it, based on how closely the models agree.
+**One forecast, six sources.** SkyCast pulls forecasts from ECMWF, GFS, ICON, GEM, MET Norway and the US National Weather Service, combines them into a single consensus forecast, and tells you how confident you can be in it, based on how closely the models agree.
 
 Built with Expo / React Native. Runs on iOS, Android and the web. No API keys required.
 
@@ -19,6 +19,9 @@ Built with Expo / React Native. Runs on iOS, Android and the web. No API keys re
 - **10-day view**: range bars with a yellow band showing model disagreement, plus a confidence dot per day.
 - **Radar**: animated, scrubbable radar on a Leaflet map. In the US it uses NEXRAD composite reflectivity with classic NWS dBZ colors and a legend (past hour in 5-minute frames); elsewhere it falls back to RainViewer.
 - **Sources view**: model-by-model grid so you can see exactly who said what.
+- **Severe weather alerts**: active NWS watches/warnings/advisories for the location, color-coded by severity, tap for details (US).
+- **Verification**: each model's next-day hourly temperature forecasts over the past 7 days are scored against the nearest NWS station's observations (blended model analysis outside the US). More accurate models get more weight in the consensus; toggle it off in the Sources tab.
+- **Saved locations**: star a place to pin it; last place, units and weighting choice persist between launches.
 - City search, current-location support, and a °F / °C toggle.
 
 ## Data sources
@@ -31,7 +34,17 @@ All free and keyless:
 | [NWS api.weather.gov](https://www.weather.gov/documentation/services-web-api) | Official US forecast + narrative |
 | [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) | US NEXRAD radar tiles |
 | [RainViewer](https://www.rainviewer.com/api.html) | Radar outside the US |
+| [MET Norway](https://api.met.no/) Locationforecast | Extra global model source |
+| Open-Meteo Previous Runs API + NWS station observations | Model verification |
+| NWS `/alerts/active` | Severe weather alerts |
 | Open-Meteo geocoding | City search |
+
+Optional keyed sources (enabled when the key is set, e.g. in `.env.local`):
+
+| Env var | Source |
+| --- | --- |
+| `EXPO_PUBLIC_PIRATE_WEATHER_KEY` | [Pirate Weather](https://pirateweather.net/) |
+| `EXPO_PUBLIC_TOMORROW_KEY` | [Tomorrow.io](https://www.tomorrow.io/weather-api/) |
 
 Please respect each provider's terms of use and rate limits.
 
@@ -60,18 +73,19 @@ Native builds use EAS; see [DISTRIBUTION.md](DISTRIBUTION.md).
 
 ```
 App.tsx              UI: tabs, daily / 10-day / sources views
-src/sources.ts       Fetchers for the Open-Meteo models and NWS
-src/consensus.ts     Merges sources into a consensus forecast + confidence score
+src/sources.ts       Fetchers: Open-Meteo models, NWS, MET Norway, optional keyed APIs, alerts
+src/consensus.ts     Merges sources into a (weighted) consensus forecast + confidence score
+src/verification.ts  Scores models against recent observations -> consensus weights
+src/storage.ts       Saved locations + preferences (AsyncStorage)
 src/Radar.tsx        Leaflet radar (WebView on native, iframe on web)
 src/weatherCodes.ts  WMO weather code -> label / icon mapping
 ```
 
 ## Roadmap
 
-- More sources: Pirate Weather, Tomorrow.io, MET Norway
-- Severe weather alerts (NWS `/alerts`)
-- Saved locations and home-screen widgets
-- Verification: score each model against observations and weight the consensus accordingly
+- Home-screen widgets (needs native targets + a development build)
+- Verify precipitation, not just temperature
+- Alert push notifications
 
 Suggestions and pull requests are welcome.
 
