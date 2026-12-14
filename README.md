@@ -1,22 +1,80 @@
-SkyCast - multi-source weather (Expo / React Native: iOS, Android, web)
+# SkyCast
 
-Run:   npm install && npx expo start   (press i / a / w, or scan the QR with Expo Go)
-Web:   npx expo export --platform web  -> dist/
+**One forecast, five weather models.** SkyCast pulls forecasts from ECMWF, GFS, ICON, GEM and the US National Weather Service, combines them into a single consensus forecast, and tells you how confident you can be in it, based on how closely the models agree.
 
-Sources (all free, no API keys):
-  Open-Meteo multi-model: ECMWF IFS, GFS, ICON, GEM (daily + hourly, 10 days)
-  NWS api.weather.gov (US only; official forecast + narrative)
-  Radar on a Leaflet map (WebView on native, iframe on web):
-    US: NEXRAD composite reflectivity via Iowa Environmental Mesonet tiles, classic NWS dBZ colors + legend, past hour in 5-min frames
-    elsewhere: RainViewer (free tier since 2026 = Universal Blue only, zoom 7, no nowcast)
-  Open-Meteo geocoding for city search; expo-location for current position
+Built with Expo / React Native. Runs on iOS, Android and the web. No API keys required.
 
-Correlation (src/consensus.ts):
-  hi/lo = median across sources, precip chance = mean, condition = majority vote by category
-  confidence = spread of model highs + whether sources agree on precip (high/medium/low)
+<p align="center">
+  <img src="docs/screenshots/daily.png" width="200" alt="Daily view" />
+  <img src="docs/screenshots/10day.png" width="200" alt="10-day view" />
+  <img src="docs/screenshots/radar.png" width="200" alt="Radar view" />
+  <img src="docs/screenshots/sources.png" width="200" alt="Sources view" />
+</p>
 
-Screens: Daily (hourly strip w/ model range, per-source table, NWS text), 10-Day (range bars,
-yellow band = model spread, confidence dot), Radar (animated, scrubbable), Sources (model-by-model grid).
+## Features
 
-Ideas next: Pirate Weather / Tomorrow.io / MET Norway (need keys or UA), severe alerts (NWS /alerts),
-saved locations, widgets, verification (score each model vs observed to weight the consensus).
+- **Consensus forecast**: high/low is the median across sources, precipitation chance is the mean, and the condition is a majority vote.
+- **Confidence rating**: high / medium / low, based on the spread of model highs and whether the sources agree on precipitation.
+- **Daily view**: hour-by-hour strip with the model range for each hour, a per-source table, and the official NWS narrative (US).
+- **10-day view**: range bars with a yellow band showing model disagreement, plus a confidence dot per day.
+- **Radar**: animated, scrubbable radar on a Leaflet map. In the US it uses NEXRAD composite reflectivity with classic NWS dBZ colors and a legend (past hour in 5-minute frames); elsewhere it falls back to RainViewer.
+- **Sources view**: model-by-model grid so you can see exactly who said what.
+- City search, current-location support, and a °F / °C toggle.
+
+## Data sources
+
+All free and keyless:
+
+| Source | Used for |
+| --- | --- |
+| [Open-Meteo](https://open-meteo.com/) multi-model API (ECMWF IFS, GFS, ICON, GEM) | Daily + hourly forecasts, 10 days |
+| [NWS api.weather.gov](https://www.weather.gov/documentation/services-web-api) | Official US forecast + narrative |
+| [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) | US NEXRAD radar tiles |
+| [RainViewer](https://www.rainviewer.com/api.html) | Radar outside the US |
+| Open-Meteo geocoding | City search |
+
+Please respect each provider's terms of use and rate limits.
+
+## Getting started
+
+Requires a current Node.js LTS release.
+
+```bash
+git clone https://github.com/skidnight/skycast.git
+cd skycast
+npm install
+npx expo start
+```
+
+Then press `i` (iOS simulator), `a` (Android emulator) or `w` (web), or scan the QR code with Expo Go on your phone.
+
+Build a static web version:
+
+```bash
+npx expo export --platform web   # output in dist/
+```
+
+Native builds use EAS; see [DISTRIBUTION.md](DISTRIBUTION.md).
+
+## Project layout
+
+```
+App.tsx              UI: tabs, daily / 10-day / sources views
+src/sources.ts       Fetchers for the Open-Meteo models and NWS
+src/consensus.ts     Merges sources into a consensus forecast + confidence score
+src/Radar.tsx        Leaflet radar (WebView on native, iframe on web)
+src/weatherCodes.ts  WMO weather code -> label / icon mapping
+```
+
+## Roadmap
+
+- More sources: Pirate Weather, Tomorrow.io, MET Norway
+- Severe weather alerts (NWS `/alerts`)
+- Saved locations and home-screen widgets
+- Verification: score each model against observations and weight the consensus accordingly
+
+Suggestions and pull requests are welcome.
+
+## License
+
+SkyCast is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You're free to use, modify and share it for personal, educational, research and other **non-commercial** purposes. Commercial use is not permitted without separate permission from the author.
