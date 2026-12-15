@@ -1,7 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { fetchAlerts, fetchAll, OPTIONAL_SOURCES, searchPlaces, type Alert, type Place, type SourceForecast } from './src/sources';
 import { fetchVerification, type Verification } from './src/verification';
@@ -42,6 +42,7 @@ function SkyCast() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('today');
+  const [radarH, setRadarH] = useState(520);
   const [dayIdx, setDayIdx] = useState(0);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Place[]>([]);
@@ -134,7 +135,7 @@ function SkyCast() {
           <Text style={s.pillText}>°{unit}</Text>
         </Pressable>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginTop: 10 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 16 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0, marginTop: 10 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 16, alignItems: 'center' }}>
         <Pressable onPress={goToMyLocation} style={[s.chip, place.name === 'Current location' && s.chipOn]}>
           <Text style={[s.small, { color: '#fff' }]}>📍 My location</Text>
         </Pressable>
@@ -165,8 +166,9 @@ function SkyCast() {
       </View>
 
       {tab === 'radar' ? (
-        <View style={{ flex: 1, padding: 12 }}>
-          <Radar lat={place.lat} lon={place.lon} height={520} />
+        <View style={{ flex: 1, padding: 12 }} onLayout={(e) => setRadarH(e.nativeEvent.layout.height)}>
+          {/* Fit the map to the space left on screen; on mobile web keep clear of the browser's bottom toolbar. */}
+          <Radar lat={place.lat} lon={place.lon} height={Math.max(260, Math.min(560, radarH - 24 - (Platform.OS === 'web' ? 64 : 0)))} />
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ padding: 12, gap: 12 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor="#fff" />}>

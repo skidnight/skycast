@@ -20,11 +20,11 @@ export function radarHtml(lat: number, lon: number): string {
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>html,body,#map{height:100%;margin:0;background:#0b1220}
-#bar{position:absolute;left:8px;right:8px;bottom:10px;z-index:999;display:flex;gap:8px;align-items:center;
+#bar{position:absolute;left:8px;right:8px;top:8px;z-index:999;display:flex;gap:8px;align-items:center;
 background:rgba(11,18,32,.85);color:#e5edf7;font:13px -apple-system,system-ui,sans-serif;padding:8px 10px;border-radius:10px}
 #bar button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:6px 10px;font-weight:600}
 #bar input{flex:1}
-#leg{position:absolute;left:8px;right:8px;bottom:58px;z-index:999;background:rgba(11,18,32,.85);border-radius:10px;padding:6px 8px 4px;
+#leg{position:absolute;left:8px;right:8px;bottom:22px;z-index:999;background:rgba(11,18,32,.85);border-radius:10px;padding:6px 8px 4px;
 color:#e5edf7;font:10px -apple-system,system-ui,sans-serif}
 #leg .row{display:flex;gap:1px}#leg .sw{flex:1;height:9px;position:relative}
 #leg .sw span{position:absolute;top:10px;left:0;font-size:9px;color:#9fb0c8}
