@@ -83,9 +83,11 @@ src/weatherCodes.ts  WMO weather code -> label / icon mapping
 
 ## Roadmap
 
-- Home-screen widgets (needs native targets + a development build)
-- Verify precipitation, not just temperature
-- Alert push notifications
+Next up is v1.2, "the honest forecast" (details in [docs/ROADMAP-v1.2.md](docs/ROADMAP-v1.2.md)):
+
+- Local accuracy scoreboard: how often our consensus was right for your spot (temperature and precipitation)
+- Confidence-change alerts: push when an uncertain day firms up or the rain call flips
+- Home-screen and lock-screen widgets with the confidence dot (via `expo-widgets`, needs a development build)
 
 Suggestions and pull requests are welcome.
 
