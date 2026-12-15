@@ -9,6 +9,7 @@ import { DEFAULT_PREFS, loadPrefs, loadSaved, placeKey, storePrefs, storeSaved, 
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './src/consensus';
 import { wx } from './src/weatherCodes';
 import Radar from './src/Radar';
+import { fetchScoreboard, scoreboardLine, type Scoreboard, type WindowStats } from './src/scoreboard';
 
 const DEFAULT: Place = { name: 'Indianapolis', lat: 39.7684, lon: -86.1581, admin1: 'Indiana', country: 'US' };
 type Tab = 'today' | '10day' | 'radar' | 'sources';
@@ -37,7 +38,9 @@ function SkyCast() {
   const [saved, setSaved] = useState<Place[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [verif, setVerif] = useState<Verification | null>(null);
-  const [verifLoading, setVerifLoading] = useState(false);
+  const [verifLoading, setVerifLoading] = useState(true);
+  const [sb, setSb] = useState<Scoreboard | null>(null);
+  const [sbLoading, setSbLoading] = useState(false);
   const [sources, setSources] = useState<SourceForecast[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -118,6 +121,21 @@ function SkyCast() {
   const weights = weightOn ? verif?.weights : undefined;
   const days = useMemo(() => consensusDaily(sources, unit, weights), [sources, unit, weights]);
   const day = days[dayIdx];
+
+  // scoreboard waits for verification so it grades the same weighted consensus the app shows
+  useEffect(() => {
+    if (!ready || verifLoading) return;
+    let live = true;
+    setSbLoading(true);
+    fetchScoreboard(place, { temp: unit }, weights)
+      .then((x) => live && setSb(x))
+      .catch(() => live && setSb(null))
+      .finally(() => live && setSbLoading(false));
+    return () => {
+      live = false;
+    };
+  }, [ready, verifLoading, place, unit, weights]);
+  const sbLine = sb && sb.place === place.name && sb.unit === unit ? scoreboardLine(sb) : null;
   const hours = useMemo(() => (day ? consensusHourly(sources, day.date, weights) : []), [sources, day, weights]);
 
   return (
@@ -175,12 +193,13 @@ function SkyCast() {
           {err && <Text style={{ color: CONF.low }}>Couldn't load: {err}</Text>}
           {loading && !days.length && <ActivityIndicator color="#fff" style={{ marginTop: 40 }} />}
           {alerts.length > 0 && (tab === 'today' || tab === '10day') && <Alerts alerts={alerts} />}
-          {day && tab === 'today' && <DailyView days={days} dayIdx={dayIdx} setDayIdx={setDayIdx} hours={hours} unit={unit} />}
+          {day && tab === 'today' && <DailyView days={days} dayIdx={dayIdx} setDayIdx={setDayIdx} hours={hours} unit={unit} scoreLine={sbLine} onScore={() => setTab('sources')} />}
           {tab === '10day' && days.map((d, i) => (
             <TenDayRow key={d.date} d={d} i={i} days={days} onPress={() => { setDayIdx(i); setTab('today'); }} />
           ))}
           {tab === 'sources' && (
             <>
+              <ScoreboardCard sb={sb} loading={sbLoading} />
               <SourcesView days={days} unit={unit} />
               <VerificationCard v={verif} loading={verifLoading} unit={unit} on={weightOn} setOn={setWeightOn} />
             </>
@@ -258,6 +277,119 @@ function VerificationCard({ v, loading, unit, on, setOn }: { v: Verification | n
   );
 }
 
+const PCOL = { hit: CONF.high, miss: CONF.low, fa: CONF.medium, dry: '#334155' };
+
+function ScoreboardCard({ sb, loading }: { sb: Scoreboard | null; loading: boolean }) {
+  const [win, setWin] = useState<10 | 30>(10);
+  if (!sb) {
+    return (
+      <View style={s.card}>
+        <Text style={s.h2}>Our track record here</Text>
+        {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.dim}>Not enough past data to grade the forecast here yet.</Text>}
+      </View>
+    );
+  }
+  const st: WindowStats = win === 10 ? sb.w10 : sb.w30;
+  const u = `°${sb.unit}`;
+  const f1 = (x: number) => (isNaN(x) ? '—' : x.toFixed(1));
+  const rows = sb.rows.slice(-win);
+  const p = st.precip;
+  const pn = p.hits + p.misses + p.falseAlarms + p.correctDry;
+  const rough = sb.unit === 'F' ? 4 : 2;
+  const headline =
+    st.lead1.n < 7
+      ? 'Not enough scored days yet.'
+      : st.lead1.maeHi >= rough
+        ? `Rough stretch: highs off ${Math.round(st.lead1.maeHi)}${u} on average.`
+        : `Highs within ${sb.tol}${u} on ${st.lead1.within} of ${st.lead1.n} days.`;
+  const bias = st.lead1.biasHi;
+  // chart scale: forecast vs observed high
+  const vals = rows.flatMap((x) => [x.obsHi, x.fc[1]?.hi]).filter((x): x is number => x != null);
+  const vmin = Math.min(...vals), vmax = Math.max(...vals);
+  const span = Math.max(1, vmax - vmin);
+  const CH = 110;
+  const y = (v: number) => CH - ((v - vmin) / span) * (CH - 10) - 5;
+  const LeadRow = ({ label, l }: { label: string; l: WindowStats['lead1'] }) => (
+    <View style={s.srcRow}>
+      <Text style={[s.text, { width: 92 }]}>{label}</Text>
+      <Text style={[s.small, { flex: 1 }]}>
+        Highs within {sb.tol}{u}: <Text style={{ fontWeight: '700' }}>{l.within}/{l.n}</Text>
+      </Text>
+      <Text style={[s.small, { width: 74, textAlign: 'right' }]}>high ±{f1(l.maeHi)}</Text>
+      <Text style={[s.small, { width: 70, textAlign: 'right', color: C.dim }]}>low ±{f1(l.maeLo)}</Text>
+    </View>
+  );
+  return (
+    <View style={s.card}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <Text style={[s.h2, { flex: 1 }]}>Our track record here</Text>
+        {([10, 30] as const).map((n) => (
+          <Pressable key={n} onPress={() => setWin(n)} style={[s.pill, { marginLeft: 6, paddingVertical: 4 }, win === n && { backgroundColor: C.accent, borderColor: C.accent }]}>
+            <Text style={[s.small, { color: '#fff', fontWeight: '600' }]}>{n} days</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={[s.text, { fontWeight: '700', marginTop: 4 }]}>{headline}</Text>
+      <Text style={[s.dim, { marginTop: 4, marginBottom: 6 }]}>
+        Grades the blended forecast SkyCast showed (rebuilt from each model's run 1 and 3 days ahead) against {sb.truth}.
+        {Math.abs(bias) >= 1 ? ` Our highs have run about ${Math.abs(bias).toFixed(1)}${u} ${bias < 0 ? 'cool' : 'warm'}.` : ''}
+      </Text>
+      <LeadRow label="1 day out" l={st.lead1} />
+      <LeadRow label="3 days out" l={st.lead3} />
+      <View style={s.srcRow}>
+        <Text style={[s.text, { width: 92 }]}>Rain call</Text>
+        <Text style={[s.small, { flex: 1 }]}>
+          {pn === 0
+            ? 'No rain gauge data at this station.'
+            : `Right on ${p.hits + p.correctDry} of ${pn} days · ${p.hits} caught, ${p.misses} missed, ${p.falseAlarms} false alarm${p.falseAlarms === 1 ? '' : 's'}`}
+        </Text>
+      </View>
+      {st.bestModel && (
+        <View style={[s.srcRow, { borderBottomWidth: 0 }]}>
+          <Text style={[s.text, { width: 92 }]}>vs models</Text>
+          <Text style={[s.small, { flex: 1 }]}>
+            Consensus ±{f1(st.lead1.maeHi)}{u} vs best single model ±{f1(st.bestModel.maeHi)}{u} ({st.bestModel.name})
+          </Text>
+        </View>
+      )}
+      <Text style={[s.small, { color: C.dim, marginTop: 10 }]}>Forecast high 1 day out (blue) vs actual (white)</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 6 }}>
+        {rows.map((x) => {
+          const f = x.fc[1]?.hi;
+          const o = x.obsHi;
+          const ok = f != null && o != null && Math.abs(f - o) <= sb.tol;
+          const ws = x.fc[1]?.wetShare;
+          const said = ws != null && ws >= 0.4;
+          const pc = x.obsWet == null || ws == null ? null : said && x.obsWet ? PCOL.hit : x.obsWet ? PCOL.miss : said ? PCOL.fa : PCOL.dry;
+          return (
+            <View key={x.date} style={{ width: win === 10 ? 30 : 22, alignItems: 'center' }}>
+              <View style={{ height: CH, width: '100%' }}>
+                {f != null && o != null && (
+                  <View style={{ position: 'absolute', left: '50%', marginLeft: -1, width: 2, top: Math.min(y(f), y(o)) + 3, height: Math.abs(y(f) - y(o)), backgroundColor: ok ? CONF.high : CONF.low, opacity: 0.7 }} />
+                )}
+                {o != null && <View style={[s.dot, { position: 'absolute', left: '50%', marginLeft: -4, top: y(o) - 1, backgroundColor: '#fff' }]} />}
+                {f != null && <View style={[s.dot, { position: 'absolute', left: '50%', marginLeft: -4, top: y(f) - 1, backgroundColor: C.accent }]} />}
+              </View>
+              <View style={{ width: 10, height: 6, borderRadius: 2, marginTop: 4, backgroundColor: pc ?? 'transparent' }} />
+              <Text style={[s.small, { color: C.dim, fontSize: 10, marginTop: 2 }]}>{+x.date.slice(8)}</Text>
+            </View>
+          );
+        })}
+      </ScrollView>
+      {pn > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 6 }}>
+          {[['caught rain', PCOL.hit], ['missed rain', PCOL.miss], ['false alarm', PCOL.fa], ['dry, called dry', PCOL.dry]].map(([t, c]) => (
+            <View key={t} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <View style={{ width: 10, height: 6, borderRadius: 2, backgroundColor: c }} />
+              <Text style={[s.small, { color: C.dim, fontSize: 11 }]}>{t}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function ConfBadge({ d }: { d: ConsensusDay }) {
   return (
     <View style={[s.badge, { borderColor: CONF[d.confidence] }]}>
@@ -267,7 +399,7 @@ function ConfBadge({ d }: { d: ConsensusDay }) {
   );
 }
 
-function DailyView({ days, dayIdx, setDayIdx, hours, unit }: { days: ConsensusDay[]; dayIdx: number; setDayIdx: (i: number) => void; hours: ReturnType<typeof consensusHourly>; unit: 'F' | 'C' }) {
+function DailyView({ days, dayIdx, setDayIdx, hours, unit, scoreLine, onScore }: { days: ConsensusDay[]; dayIdx: number; setDayIdx: (i: number) => void; hours: ReturnType<typeof consensusHourly>; unit: 'F' | 'C'; scoreLine: string | null; onScore: () => void }) {
   const d = days[dayIdx];
   const w = wx(d.code);
   const now = new Date();
@@ -285,6 +417,11 @@ function DailyView({ days, dayIdx, setDayIdx, hours, unit }: { days: ConsensusDa
       <View style={s.card}>
         <Text style={s.big}>{w.icon} {curHour ? `${r(curHour.temp)}°` : `${r(d.hi)}°`}</Text>
         <Text style={s.text}>{w.label} · H {r(d.hi)}° L {r(d.lo)}° · {r(d.pop)}% precip</Text>
+        {dayIdx === 0 && scoreLine && (
+          <Pressable onPress={onScore} accessibilityRole="button" style={{ marginTop: 4 }}>
+            <Text style={[s.small, { color: '#a5c8ff' }]}>🎯 {scoreLine} ›</Text>
+          </Pressable>
+        )}
         <Text style={s.dim}>Wind up to {r(d.wind)} {unit === 'F' ? 'mph' : 'km/h'} · precip total {d.precip == null ? '—' : d.precip.toFixed(2)} {unit === 'F' ? 'in' : 'mm'}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
           <ConfBadge d={d} />

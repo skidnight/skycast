@@ -1,6 +1,6 @@
 # SkyCast v1.2 roadmap: "the honest forecast"
 
-Status: proposal, not started. Builds on roadmap-v1.1 (6 sources, NWS alerts,
+Status: 1. Scoreboard built (src/scoreboard.ts, Today line + Sources card). 2-3 not started. Builds on roadmap-v1.1 (6 sources, NWS alerts,
 saved places, Sources tab scoring, accuracy-weighted consensus).
 
 ## Why these three
@@ -45,6 +45,12 @@ days." Shown on the Today screen and in detail on the Sources tab.
   `{ days, within2: n, mae, precipHits, precipMisses, falseAlarms, truth }`.
 - Cache results per place for 6 hours in AsyncStorage (one extra API call per
   place per refresh).
+- Built: truth in the US is the nearest NWS station's official daily max/min/
+  precip via Iowa Environmental Mesonet daily summaries (cleaner than paging
+  30 days of raw NWS obs). Rain call proxy: share of weighted models with
+  >= 0.01 in, wet at >= 40%. Note: highs built from hourly values run ~1-1.5F
+  cool vs the station's true peak; that's also how the app's highs are made,
+  so it's a real (fixable) bias, not a scoring bug.
 
 ### UI
 - Today screen: one line under the hero temp, e.g.
