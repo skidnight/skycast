@@ -56,6 +56,8 @@ days." Shown on the Today screen and in detail on the Sources tab.
 ### Later (not v1.2)
 - Public track record page per city. Needs a small backend that snapshots the
   consensus daily, since the Previous Runs API only covers individual models.
+  With Firebase: the alerts scheduled function writes a daily consensus
+  snapshot to Firestore, Firebase Hosting serves the page.
 
 ### Effort / risk
 - About 2-3 days. No native changes, works in Expo Go and web.
@@ -86,9 +88,21 @@ per place, each alert type can be toggled.
 - Checking: iOS background tasks (`expo-background-task`) run whenever the OS
   decides, so they're too unreliable for timely alerts. Plan:
   - v1.2a: small server (cron every 3h) that runs the same consensus code for
-    opted-in places and sends via the Expo Push Service. Store only
+    opted-in places and sends pushes. Store only
     push token + rounded lat/lon + prefs, no accounts.
-  - Hosting: free tier (Cloudflare Worker cron + KV, or similar).
+  - Hosting (decided: Firebase, own project, not the work account):
+    - Cloud Functions v2 scheduled function (every 3h, Node/TS, reuses the
+      shared consensus package).
+    - Firestore: devices/{token} -> place, prefs, last-seen consensus state.
+    - Sending: Expo Push Service (wraps APNs + FCM, one API) or FCM direct
+      via firebase-admin; start with Expo push, swap later if needed.
+    - Scheduled functions require the Blaze (pay-as-you-go) plan, so a card
+      on file. Usage at this scale stays inside the free quotas (~$0/mo);
+      set a budget alert at $5.
+    - Bonus: same project later covers Hosting (track record page),
+      Crashlytics/Analytics, and Auth if we ever add accounts/sync.
+  - Alternative considered: Cloudflare Worker cron + KV (no card needed,
+    lighter), but Firebase is the better fit as the app grows.
   - Fallback: background task on-device for people who don't want a server.
 - Refactor `consensus.ts` / `sources.ts` into a shared package so app and
   server run identical logic.
@@ -96,6 +110,8 @@ per place, each alert type can be toggled.
 ### Needs
 - Development build (Expo Go can't receive remote push on iOS).
 - APNs key from the Apple developer account; FCM credentials for Android.
+  Use our own (new) Apple developer account, NOT Ethan's work account.
+  iOS remote push is blocked until that account exists.
 - Commercial Open-Meteo plan once distributed (server calls count too).
 
 ### Effort / risk
@@ -128,7 +144,8 @@ condition, rain chance and the confidence dot.
 
 ### Needs
 - Development build (not available in Expo Go). Free Apple team works for
-  testing; App Groups for sharing data may need the paid/work account.
+  testing; App Groups for sharing data may need the paid account (our own,
+  not the work account).
 
 ### Effort / risk
 - About 3-4 days.
@@ -144,6 +161,7 @@ personal thresholds, "why do models disagree" AI explainer, Pro tier (model
 maps, forecast replay, CSV export).
 
 ## Open questions for Ethan
-- OK to run a small free-tier server for alerts, or keep everything on-device?
-- Use the work Apple developer account for the dev build/APNs now?
+- Server: decided, Firebase (own project). Needs Blaze plan + budget alert.
+- Apple account: decided, do NOT use the work account; wait for our own
+  developer account before APNs/TestFlight/App Store setup.
 - Should the scoreboard be visible to everyone or behind a "Details" tap?
