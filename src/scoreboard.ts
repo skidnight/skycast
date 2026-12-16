@@ -7,6 +7,12 @@
 // when >= 40% of the (weighted) models do, mirroring the app's pop >= 40 rule.
 // Truth: in the US, the nearest NWS station's official daily max/min/precip via the Iowa Environmental
 // Mesonet daily summaries. Elsewhere, the models' own analyses, labelled "estimated".
+//
+// Peak correction: highs built from hourly model temps miss the true afternoon peak (and lows miss the
+// true overnight minimum) that a station's continuous max/min thermometer records, so raw highs run
+// cool and lows run warm. For each place we learn the average miss over the last 21 scored days, per
+// lead time, and add it back. The scoreboard applies it walk-forward (each day only uses days before
+// it), so the grades are what the corrected forecast would really have scored, not a hindsight fit.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { weightedMedian, type Weights } from './consensus';
 import { getJson, MODELS, nwsPoint, type Place, type Units } from './sources';
@@ -18,10 +24,26 @@ export type DayScore = {
   obsLo: number | null;
   obsWet: boolean | null;
   obsPrecip: number | null;
-  fc: Record<Lead, { hi: number | null; lo: number | null; wetShare: number | null } | undefined>;
+  fc: Record<Lead, { hi: number | null; lo: number | null; wetShare: number | null } | undefined>; // peak-corrected
+  fcRaw: Record<Lead, { hi: number | null; lo: number | null; wetShare: number | null } | undefined>; // straight from hourly
   modelHi1: Record<string, number | null>; // each model's own 1-day high, for "consensus vs best model"
 };
-export type LeadStats = { n: number; within: number; maeHi: number; maeLo: number; biasHi: number };
+export type LeadStats = {
+  n: number;
+  within: number;
+  maeHi: number;
+  maeLo: number;
+  biasHi: number;
+  biasLo: number;
+  // same numbers before peak correction, so the card can show what it bought us
+  withinRaw: number;
+  maeHiRaw: number;
+  biasHiRaw: number;
+  biasLoRaw: number;
+};
+export type Offsets = { hi: number; lo: number };
+// Degrees to add to hourly-built highs/lows at this place. lead1 is used for today and tomorrow, lead3 beyond.
+export type Calibration = { lead1: Offsets; lead3: Offsets; days: number };
 export type PrecipStats = { hits: number; misses: number; falseAlarms: number; correctDry: number };
 export type WindowStats = {
   days: number; // window length requested (10 or 30)
@@ -37,12 +59,15 @@ export type Scoreboard = {
   tol: number; // "within N degrees" threshold (2F / 1C)
   unit: 'F' | 'C';
   rows: DayScore[]; // oldest first, completed days only
+  cal: Calibration | null; // current peak correction (null until CAL_MIN scored days)
   w10: WindowStats;
   w30: WindowStats;
   updated: number;
 };
 
 const PAST = 31;
+const CAL_DAYS = 21; // learn the peak correction from this many recent days
+const CAL_MIN = 7; // ...and only once we have at least this many
 const WET_IN = 0.01;
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
@@ -149,33 +174,79 @@ export function computeScoreboard(prev: any, truthIn: Truth | null, u: Units, we
       }
       fc[lead] = hourly.length >= 20 ? { hi: Math.max(...hourly), lo: Math.min(...hourly), wetShare: totW ? wetW / totW : null } : undefined;
     }
+    const fcRaw = { 1: fc[1] && { ...fc[1] }, 3: fc[3] && { ...fc[3] } } as DayScore['fc'];
     const modelHi1: Record<string, number | null> = {};
     for (const m of MODELS) {
       const t = idx.map((i) => H[`temperature_2m_previous_day1_${m.id}`]?.[i]).filter((x: any) => typeof x === 'number');
       modelHi1[m.name] = t.length >= 20 ? Math.max(...t) : null;
     }
-    rows.push({ date: d, obsHi: ob.hi, obsLo: ob.lo, obsPrecip: ob.precip, obsWet: ob.precip == null ? null : ob.precip >= wet, fc, modelHi1 });
+    rows.push({ date: d, obsHi: ob.hi, obsLo: ob.lo, obsPrecip: ob.precip, obsWet: ob.precip == null ? null : ob.precip >= wet, fc, fcRaw, modelHi1 });
   }
   if (rows.length < 7) return null;
+
+  // Peak correction, walk-forward: day i is corrected using only the misses of days before it.
+  const clip = u.temp === 'F' ? 8 : 4.5; // one front-timing bust shouldn't drag the offset around
+  const cap = u.temp === 'F' ? 3 : 1.7; // never shift more than this
+  const learn = (res: number[]) => {
+    if (res.length < CAL_MIN) return 0;
+    const xs = res.slice(-CAL_DAYS).map((x) => Math.max(-clip, Math.min(clip, x)));
+    return Math.max(-cap, Math.min(cap, xs.reduce((a, b) => a + b, 0) / xs.length));
+  };
+  const offs = { 1: { hi: 0, lo: 0 }, 3: { hi: 0, lo: 0 } } as Record<Lead, Offsets>;
+  let calDays = 0;
+  for (const lead of [1, 3] as Lead[]) {
+    for (const k of ['hi', 'lo'] as const) {
+      const res: number[] = [];
+      for (const r of rows) {
+        const raw = r.fcRaw[lead]?.[k];
+        const ob = k === 'hi' ? r.obsHi : r.obsLo;
+        if (raw == null) continue;
+        r.fc[lead]![k] = raw + learn(res);
+        if (ob != null) res.push(ob - raw);
+      }
+      offs[lead][k] = learn(res);
+      if (lead === 1 && k === 'hi') calDays = Math.min(res.length, CAL_DAYS);
+    }
+  }
+  const cal: Calibration | null = calDays >= CAL_MIN ? { lead1: offs[1], lead3: offs[3], days: calDays } : null;
 
   const stats = (n: number): WindowStats => {
     const rs = rows.slice(-n);
     const lead = (l: Lead): LeadStats => {
-      let k = 0, within = 0, eh = 0, el = 0, nl = 0, bias = 0;
+      let k = 0, within = 0, eh = 0, el = 0, nl = 0, bias = 0, biasL = 0;
+      let withinRaw = 0, ehRaw = 0, biasRaw = 0, biasLRaw = 0;
       for (const r of rs) {
         const f = r.fc[l];
-        if (!f || f.hi == null || r.obsHi == null) continue;
+        const g = r.fcRaw[l];
+        if (!f || !g || f.hi == null || g.hi == null || r.obsHi == null) continue;
         const e = f.hi - r.obsHi;
+        const eRaw = g.hi - r.obsHi;
         k++;
         eh += Math.abs(e);
         bias += e;
         if (Math.abs(e) <= tol) within++;
-        if (f.lo != null && r.obsLo != null) {
+        ehRaw += Math.abs(eRaw);
+        biasRaw += eRaw;
+        if (Math.abs(eRaw) <= tol) withinRaw++;
+        if (f.lo != null && g.lo != null && r.obsLo != null) {
           el += Math.abs(f.lo - r.obsLo);
+          biasL += f.lo - r.obsLo;
+          biasLRaw += g.lo - r.obsLo;
           nl++;
         }
       }
-      return { n: k, within, maeHi: k ? eh / k : NaN, maeLo: nl ? el / nl : NaN, biasHi: k ? bias / k : NaN };
+      return {
+        n: k,
+        within,
+        maeHi: k ? eh / k : NaN,
+        maeLo: nl ? el / nl : NaN,
+        biasHi: k ? bias / k : NaN,
+        biasLo: nl ? biasL / nl : NaN,
+        withinRaw,
+        maeHiRaw: k ? ehRaw / k : NaN,
+        biasHiRaw: k ? biasRaw / k : NaN,
+        biasLoRaw: nl ? biasLRaw / nl : NaN,
+      };
     };
     const precip: PrecipStats = { hits: 0, misses: 0, falseAlarms: 0, correctDry: 0 };
     for (const r of rs) {
@@ -197,7 +268,17 @@ export function computeScoreboard(prev: any, truthIn: Truth | null, u: Units, we
     return { days: n, lead1: lead(1), lead3: lead(3), precip, bestModel };
   };
 
-  return { place: placeName, truth: truth.label, estimated: truth.estimated, tol, unit: u.temp, rows, w10: stats(10), w30: stats(30), updated: Date.now() };
+  return { place: placeName, truth: truth.label, estimated: truth.estimated, tol, unit: u.temp, rows, cal, w10: stats(10), w30: stats(30), updated: Date.now() };
+}
+
+// Sources whose daily high/low comes from hourly values and so share the missed-peak bias.
+// NWS, Pirate Weather and Tomorrow.io publish true daily max/min and are left alone.
+const HOURLY_BUILT = new Set([...MODELS.map((m) => m.id), 'metno']);
+
+// Offset to apply to one source's high/low on forecast day i (0 = today), or null for none.
+export function calibrationFor(cal: Calibration | null | undefined) {
+  if (!cal) return undefined;
+  return (sourceId: string, dayIndex: number): Offsets | null => (HOURLY_BUILT.has(sourceId) ? (dayIndex <= 1 ? cal.lead1 : cal.lead3) : null);
 }
 
 export async function fetchPreviousRuns(p: Place, u: Units): Promise<any> {
@@ -218,7 +299,7 @@ export async function fetchPreviousRuns(p: Place, u: Units): Promise<any> {
 }
 
 const CACHE_MS = 6 * 3600e3;
-const cacheKey = (p: Place, u: Units, weighted: boolean) => `skycast.scoreboard.v1.${p.lat.toFixed(3)},${p.lon.toFixed(3)}.${u.temp}.${weighted ? 'w' : 'u'}`;
+const cacheKey = (p: Place, u: Units, weighted: boolean) => `skycast.scoreboard.v2.${p.lat.toFixed(3)},${p.lon.toFixed(3)}.${u.temp}.${weighted ? 'w' : 'u'}`;
 
 export async function fetchScoreboard(p: Place, u: Units, weights?: Weights): Promise<Scoreboard | null> {
   const key = cacheKey(p, u, !!weights);

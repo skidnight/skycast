@@ -74,13 +74,23 @@ const wOf = (w: Weights, id: string) => w?.[id] ?? 1;
 const wpairs = <T,>(rows: T[], val: (r: T) => number | null | undefined, id: (r: T) => string, w: Weights) =>
   rows.map((r) => ({ v: val(r), w: wOf(w, id(r)) })).filter((p): p is { v: number; w: number } => typeof p.v === 'number' && !isNaN(p.v));
 
-export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', weights?: Weights): ConsensusDay[] {
+// adjust: optional per-source, per-day offsets for high/low (the scoreboard's peak correction). It feeds
+// the consensus high/low and the spread; perSource keeps each model's raw numbers.
+export type Adjust = (sourceId: string, dayIndex: number) => { hi: number; lo: number } | null;
+
+export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', weights?: Weights, adjust?: Adjust): ConsensusDay[] {
   const dates = sources.find((s) => s.daily.length >= 10)?.daily.map((d) => d.date) ?? sources[0]?.daily.map((d) => d.date) ?? [];
   const tight = tempUnit === 'F' ? 4 : 2;
   const loose = tempUnit === 'F' ? 8 : 4.5;
-  return dates.map((date) => {
-    const rows = sources.map((s) => ({ s, d: s.daily.find((x) => x.date === date) })).filter((r) => r.d);
-    const his = nums(rows.map((r) => r.d!.hi));
+  return dates.map((date, di) => {
+    const rows = sources
+      .map((s) => ({ s, d: s.daily.find((x) => x.date === date) }))
+      .filter((r) => r.d)
+      .map((r) => {
+        const a = adjust?.(r.s.id, di);
+        return { ...r, hi: r.d!.hi == null ? null : r.d!.hi + (a?.hi ?? 0), lo: r.d!.lo == null ? null : r.d!.lo + (a?.lo ?? 0) };
+      });
+    const his = nums(rows.map((r) => r.hi));
     const pops = nums(rows.map((r) => r.d!.pop));
     const codes = nums(rows.map((r) => r.d!.code));
     const hiSpread = spread(his);
@@ -94,8 +104,8 @@ export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', w
     if (confidence === 'high' && split) confidence = 'medium';
     return {
       date,
-      hi: weightedMedian(wpairs(rows, (r) => r.d!.hi, (r) => r.s.id, weights)),
-      lo: weightedMedian(wpairs(rows, (r) => r.d!.lo, (r) => r.s.id, weights)),
+      hi: weightedMedian(wpairs(rows, (r) => r.hi, (r) => r.s.id, weights)),
+      lo: weightedMedian(wpairs(rows, (r) => r.lo, (r) => r.s.id, weights)),
       pop: pops.length ? Math.round(weightedMean(wpairs(rows, (r) => r.d!.pop, (r) => r.s.id, weights))!) : null,
       precip: median(nums(rows.map((r) => r.d!.precip))),
       wind: median(nums(rows.map((r) => r.d!.wind))),

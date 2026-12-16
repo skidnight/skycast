@@ -51,6 +51,13 @@ days." Shown on the Today screen and in detail on the Sources tab.
   >= 0.01 in, wet at >= 40%. Note: highs built from hourly values run ~1-1.5F
   cool vs the station's true peak; that's also how the app's highs are made,
   so it's a real (fixable) bias, not a scoring bug.
+- Peak correction (done): per place and lead, learn the mean miss (obs - forecast,
+  clipped to +-8F, capped at +-3F) over the last 21 scored days and add it to the
+  hourly-built sources' highs/lows (Open-Meteo models + MET Norway; NWS/Pirate/
+  Tomorrow publish true max/min and are untouched). Scored walk-forward so the
+  grades aren't a hindsight fit. KIND, Dec 16, unweighted: last-10-day 1-day highs
+  bias -1.4F -> +0.1F, within 2F 4/10 -> 7/10, MAE 2.45 -> 2.18F; lows' warm
+  bias shrinks too (+2.9 -> +2.0F).
 
 ### UI
 - Today screen: one line under the hero temp, e.g.

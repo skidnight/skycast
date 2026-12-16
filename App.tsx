@@ -9,7 +9,7 @@ import { DEFAULT_PREFS, loadPrefs, loadSaved, placeKey, storePrefs, storeSaved, 
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './src/consensus';
 import { wx } from './src/weatherCodes';
 import Radar from './src/Radar';
-import { fetchScoreboard, scoreboardLine, type Scoreboard, type WindowStats } from './src/scoreboard';
+import { calibrationFor, fetchScoreboard, scoreboardLine, type Scoreboard, type WindowStats } from './src/scoreboard';
 
 const DEFAULT: Place = { name: 'Indianapolis', lat: 39.7684, lon: -86.1581, admin1: 'Indiana', country: 'US' };
 type Tab = 'today' | '10day' | 'radar' | 'sources';
@@ -119,7 +119,9 @@ function SkyCast() {
   }, [query]);
 
   const weights = weightOn ? verif?.weights : undefined;
-  const days = useMemo(() => consensusDaily(sources, unit, weights), [sources, unit, weights]);
+  // peak correction learned by the scoreboard for this place (hourly-built highs run cool, lows warm)
+  const cal = sb && sb.place === place.name && sb.unit === unit ? sb.cal : null;
+  const days = useMemo(() => consensusDaily(sources, unit, weights, calibrationFor(cal)), [sources, unit, weights, cal]);
   const day = days[dayIdx];
 
   // scoreboard waits for verification so it grades the same weighted consensus the app shows
@@ -303,6 +305,7 @@ function ScoreboardCard({ sb, loading }: { sb: Scoreboard | null; loading: boole
         ? `Rough stretch: highs off ${Math.round(st.lead1.maeHi)}${u} on average.`
         : `Highs within ${sb.tol}${u} on ${st.lead1.within} of ${st.lead1.n} days.`;
   const bias = st.lead1.biasHi;
+  const sg = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}${u}`;
   // chart scale: forecast vs observed high
   const vals = rows.flatMap((x) => [x.obsHi, x.fc[1]?.hi]).filter((x): x is number => x != null);
   const vmin = Math.min(...vals), vmax = Math.max(...vals);
@@ -334,6 +337,14 @@ function ScoreboardCard({ sb, loading }: { sb: Scoreboard | null; loading: boole
         Grades the blended forecast SkyCast showed (rebuilt from each model's run 1 and 3 days ahead) against {sb.truth}.
         {Math.abs(bias) >= 1 ? ` Our highs have run about ${Math.abs(bias).toFixed(1)}${u} ${bias < 0 ? 'cool' : 'warm'}.` : ''}
       </Text>
+      {sb.cal && (
+        <Text style={[s.dim, { marginBottom: 6 }]}>
+          Peak correction: hourly model temps miss the true afternoon high and overnight low, so we nudge highs {sg(sb.cal.lead1.hi)} and lows{' '}
+          {sg(sb.cal.lead1.lo)} here, learned from the last {sb.cal.days} days. Uncorrected, highs ran {Math.abs(st.lead1.biasHiRaw).toFixed(1)}
+          {u} {st.lead1.biasHiRaw < 0 ? 'cool' : 'warm'} and landed within {sb.tol}
+          {u} on {st.lead1.withinRaw} of {st.lead1.n} days; the grades above include the correction.
+        </Text>
+      )}
       <LeadRow label="1 day out" l={st.lead1} />
       <LeadRow label="3 days out" l={st.lead3} />
       <View style={s.srcRow}>
