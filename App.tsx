@@ -1,7 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { fetchAlerts, fetchAll, OPTIONAL_SOURCES, searchPlaces, type Alert, type Place, type SourceForecast } from './src/sources';
 import { fetchVerification, type Verification } from './src/verification';
@@ -9,7 +9,9 @@ import { DEFAULT_PREFS, loadPrefs, loadSaved, placeKey, storePrefs, storeSaved, 
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './src/consensus';
 import { wx } from './src/weatherCodes';
 import Radar from './src/Radar';
-import { calibrationFor, fetchScoreboard, scoreboardLine, type Scoreboard, type WindowStats } from './src/scoreboard';
+import { calibrationFor, fetchScoreboard, type Scoreboard, type WindowStats } from './src/scoreboard';
+import { writeWidgets } from './src/widgetData';
+import { registerBackgroundRefresh } from './src/backgroundRefresh';
 
 const DEFAULT: Place = { name: 'Indianapolis', lat: 39.7684, lon: -86.1581, admin1: 'Indiana', country: 'US' };
 type Tab = 'today' | '10day' | 'radar' | 'sources';
@@ -49,6 +51,8 @@ function SkyCast() {
   const [dayIdx, setDayIdx] = useState(0);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Place[]>([]);
+  const [sbOpen, setSbOpen] = useState(false); // scoreboard stays collapsed until "Details" is tapped
+  const [linkDate, setLinkDate] = useState<string | null>(null); // from a widget tap: skycast://day/YYYY-MM-DD
 
   const load = useCallback(async () => {
     if (!ready) return;
@@ -137,7 +141,34 @@ function SkyCast() {
       live = false;
     };
   }, [ready, verifLoading, place, unit, weights]);
-  const sbLine = sb && sb.place === place.name && sb.unit === unit ? scoreboardLine(sb) : null;
+  const hasScore = !!sb && sb.place === place.name && sb.unit === unit;
+
+  // Widgets: rewrite their data whenever the app has a fresh forecast. Together with the
+  // background task this is the only refresh path (no server, no push).
+  useEffect(() => {
+    if (!ready || !sources.length) return;
+    writeWidgets({ place, unit, weights: weights ?? null, cal }, sources);
+  }, [ready, sources, weights, cal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    registerBackgroundRefresh();
+    const open = (url: string | null | undefined) => {
+      const m = url?.match(/day\/(\d{4}-\d{2}-\d{2})/);
+      if (m) {
+        setTab('today');
+        setLinkDate(m[1]);
+      }
+    };
+    Linking.getInitialURL().then(open).catch(() => {});
+    const sub = Linking.addEventListener('url', (e) => open(e.url));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!linkDate || !days.length) return;
+    const i = days.findIndex((d) => d.date === linkDate);
+    if (i >= 0) setDayIdx(i);
+    setLinkDate(null);
+  }, [linkDate, days]);
   const hours = useMemo(() => (day ? consensusHourly(sources, day.date, weights) : []), [sources, day, weights]);
 
   return (
@@ -195,13 +226,13 @@ function SkyCast() {
           {err && <Text style={{ color: CONF.low }}>Couldn't load: {err}</Text>}
           {loading && !days.length && <ActivityIndicator color="#fff" style={{ marginTop: 40 }} />}
           {alerts.length > 0 && (tab === 'today' || tab === '10day') && <Alerts alerts={alerts} />}
-          {day && tab === 'today' && <DailyView days={days} dayIdx={dayIdx} setDayIdx={setDayIdx} hours={hours} unit={unit} scoreLine={sbLine} onScore={() => setTab('sources')} />}
+          {day && tab === 'today' && <DailyView days={days} dayIdx={dayIdx} setDayIdx={setDayIdx} hours={hours} unit={unit} hasScore={hasScore} onScore={() => { setSbOpen(true); setTab('sources'); }} />}
           {tab === '10day' && days.map((d, i) => (
             <TenDayRow key={d.date} d={d} i={i} days={days} onPress={() => { setDayIdx(i); setTab('today'); }} />
           ))}
           {tab === 'sources' && (
             <>
-              <ScoreboardCard sb={sb} loading={sbLoading} />
+              <ScoreboardCard sb={sb} loading={sbLoading} open={sbOpen} setOpen={setSbOpen} />
               <SourcesView days={days} unit={unit} />
               <VerificationCard v={verif} loading={verifLoading} unit={unit} on={weightOn} setOn={setWeightOn} />
             </>
@@ -281,8 +312,16 @@ function VerificationCard({ v, loading, unit, on, setOn }: { v: Verification | n
 
 const PCOL = { hit: CONF.high, miss: CONF.low, fa: CONF.medium, dry: '#334155' };
 
-function ScoreboardCard({ sb, loading }: { sb: Scoreboard | null; loading: boolean }) {
+function ScoreboardCard({ sb, loading, open, setOpen }: { sb: Scoreboard | null; loading: boolean; open: boolean; setOpen: (b: boolean) => void }) {
   const [win, setWin] = useState<10 | 30>(10);
+  if (!open) {
+    return (
+      <Pressable onPress={() => setOpen(true)} accessibilityRole="button" style={[s.card, { flexDirection: 'row', alignItems: 'center' }]}>
+        <Text style={[s.h2, { flex: 1, marginBottom: 0 }]}>Our track record here</Text>
+        <Text style={[s.small, { color: '#a5c8ff' }]}>Details ›</Text>
+      </Pressable>
+    );
+  }
   if (!sb) {
     return (
       <View style={s.card}>
@@ -325,7 +364,9 @@ function ScoreboardCard({ sb, loading }: { sb: Scoreboard | null; loading: boole
   return (
     <View style={s.card}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <Text style={[s.h2, { flex: 1 }]}>Our track record here</Text>
+        <Pressable onPress={() => setOpen(false)} style={{ flex: 1 }} accessibilityRole="button">
+          <Text style={s.h2}>Our track record here ˅</Text>
+        </Pressable>
         {([10, 30] as const).map((n) => (
           <Pressable key={n} onPress={() => setWin(n)} style={[s.pill, { marginLeft: 6, paddingVertical: 4 }, win === n && { backgroundColor: C.accent, borderColor: C.accent }]}>
             <Text style={[s.small, { color: '#fff', fontWeight: '600' }]}>{n} days</Text>
@@ -410,7 +451,7 @@ function ConfBadge({ d }: { d: ConsensusDay }) {
   );
 }
 
-function DailyView({ days, dayIdx, setDayIdx, hours, unit, scoreLine, onScore }: { days: ConsensusDay[]; dayIdx: number; setDayIdx: (i: number) => void; hours: ReturnType<typeof consensusHourly>; unit: 'F' | 'C'; scoreLine: string | null; onScore: () => void }) {
+function DailyView({ days, dayIdx, setDayIdx, hours, unit, hasScore, onScore }: { days: ConsensusDay[]; dayIdx: number; setDayIdx: (i: number) => void; hours: ReturnType<typeof consensusHourly>; unit: 'F' | 'C'; hasScore: boolean; onScore: () => void }) {
   const d = days[dayIdx];
   const w = wx(d.code);
   const now = new Date();
@@ -428,9 +469,9 @@ function DailyView({ days, dayIdx, setDayIdx, hours, unit, scoreLine, onScore }:
       <View style={s.card}>
         <Text style={s.big}>{w.icon} {curHour ? `${r(curHour.temp)}°` : `${r(d.hi)}°`}</Text>
         <Text style={s.text}>{w.label} · H {r(d.hi)}° L {r(d.lo)}° · {r(d.pop)}% precip</Text>
-        {dayIdx === 0 && scoreLine && (
+        {dayIdx === 0 && hasScore && (
           <Pressable onPress={onScore} accessibilityRole="button" style={{ marginTop: 4 }}>
-            <Text style={[s.small, { color: '#a5c8ff' }]}>🎯 {scoreLine} ›</Text>
+            <Text style={[s.small, { color: '#a5c8ff' }]}>🎯 Track record · Details ›</Text>
           </Pressable>
         )}
         <Text style={s.dim}>Wind up to {r(d.wind)} {unit === 'F' ? 'mph' : 'km/h'} · precip total {d.precip == null ? '—' : d.precip.toFixed(2)} {unit === 'F' ? 'in' : 'mm'}</Text>

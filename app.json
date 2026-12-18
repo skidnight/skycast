@@ -35,6 +35,35 @@
         {
           "locationWhenInUsePermission": "SkyCast uses your location to show local weather and radar."
         }
+      ],
+      "expo-background-task",
+      [
+        "expo-widgets",
+        {
+          "enableAndroid": true,
+          "widgets": [
+            {
+              "name": "SkyCastForecast",
+              "displayName": "SkyCast",
+              "description": "Today's forecast with the models' confidence, plus the next 3 days.",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall",
+                  "systemMedium",
+                  "accessoryRectangular",
+                  "accessoryInline",
+                  "accessoryCircular"
+                ],
+                "initialLayout": "./src/widgets/Forecast.ios.tsx"
+              },
+              "android": {
+                "targetCellWidth": 3,
+                "targetCellHeight": 2,
+                "initialLayout": "./src/widgets/Forecast.android.tsx"
+              }
+            }
+          ]
+        }
       ]
     ]
   }

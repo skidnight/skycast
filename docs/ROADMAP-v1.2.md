@@ -1,6 +1,9 @@
 # SkyCast v1.2 roadmap: "the honest forecast"
 
-Status: 1. Scoreboard built (src/scoreboard.ts, Today line + Sources card). 2-3 not started. Builds on roadmap-v1.1 (6 sources, NWS alerts,
+Status: 1. Scoreboard built (src/scoreboard.ts), now behind a "Details" tap. 3. Widgets
+started (src/widgets/, src/widgetData.ts, src/backgroundRefresh.ts; needs a dev build to
+try). 2. Alerts redesigned: no server/FCM, on-device only (see below), not built yet.
+Builds on roadmap-v1.1 (6 sources, NWS alerts,
 saved places, Sources tab scoring, accuracy-weighted consensus).
 
 ## Why these three
@@ -15,7 +18,11 @@ and center:
 3. Widgets: the forecast plus its confidence dot, without opening the app.
 
 Suggested build order: Scoreboard (no native work, ships in Expo Go/web) ->
-Widgets (first dev build) -> Alerts (needs the dev build and a small server).
+Widgets (first dev build) -> Alerts (same dev build, same background task).
+
+Cost rule (Ethan, Dec 18): nothing that costs extra to run. All data refreshes
+only on app load or OS background refresh. No server, no FCM/APNs push, no
+Firebase Blaze plan.
 
 ---
 
@@ -60,8 +67,9 @@ days." Shown on the Today screen and in detail on the Sources tab.
   bias shrinks too (+2.9 -> +2.0F).
 
 ### UI
-- Today screen: one line under the hero temp, e.g.
-  "Within 2F on 9 of the last 10 days here" with a tap-through.
+- Decided (Dec 18): behind a Details tap. The Today screen shows only
+  "Track record · Details ›" (no numbers); it opens the Sources tab with the
+  scoreboard card expanded. On Sources the card is collapsed by default.
 - Sources tab: 10/30-day chart of forecast vs actual high, consensus vs best
   single model, precip hit/miss row.
 - Honest when bad: if we were off, say so ("Rough week: off 5F on average").
@@ -69,8 +77,7 @@ days." Shown on the Today screen and in detail on the Sources tab.
 ### Later (not v1.2)
 - Public track record page per city. Needs a small backend that snapshots the
   consensus daily, since the Previous Runs API only covers individual models.
-  With Firebase: the alerts scheduled function writes a daily consensus
-  snapshot to Firestore, Firebase Hosting serves the page.
+  Parked: it needs a server, which we've ruled out on cost.
 
 ### Effort / risk
 - About 2-3 days. No native changes, works in Expo Go and web.
@@ -96,39 +103,37 @@ estimate (rule of thumb: models usually converge about 2-3 days out).
 Guardrails: max 1 push per place per day, quiet hours 10pm-7am, user opts in
 per place, each alert type can be toggled.
 
-### How
-- Client side: `expo-notifications` for permissions/display and push token.
-- Checking: iOS background tasks (`expo-background-task`) run whenever the OS
-  decides, so they're too unreliable for timely alerts. Plan:
-  - v1.2a: small server (cron every 3h) that runs the same consensus code for
-    opted-in places and sends pushes. Store only
-    push token + rounded lat/lon + prefs, no accounts.
-  - Hosting (decided: Firebase, own project, not the work account):
-    - Cloud Functions v2 scheduled function (every 3h, Node/TS, reuses the
-      shared consensus package).
-    - Firestore: devices/{token} -> place, prefs, last-seen consensus state.
-    - Sending: Expo Push Service (wraps APNs + FCM, one API) or FCM direct
-      via firebase-admin; start with Expo push, swap later if needed.
-    - Scheduled functions require the Blaze (pay-as-you-go) plan, so a card
-      on file. Usage at this scale stays inside the free quotas (~$0/mo);
-      set a budget alert at $5.
-    - Bonus: same project later covers Hosting (track record page),
-      Crashlytics/Analytics, and Auth if we ever add accounts/sync.
-  - Alternative considered: Cloudflare Worker cron + KV (no card needed,
-    lighter), but Firebase is the better fit as the app grows.
-  - Fallback: background task on-device for people who don't want a server.
-- Refactor `consensus.ts` / `sources.ts` into a shared package so app and
-  server run identical logic.
+### How (revised Dec 18: on-device, no server, no FCM)
+The earlier plan (Firebase Cloud Functions every 3h + Firestore + FCM/Expo push)
+is dropped: it needed the Blaze plan with a card on file and APNs/FCM setup,
+for alerts that only need to be "reasonably fresh", not real-time.
+
+- Checks run in two places only:
+  1. App load / foreground: after the forecast loads, compare with the last-seen
+     consensus per opted-in place and show what changed in-app.
+  2. Background refresh: the same `skycast-refresh` task that feeds the widgets
+     (expo-background-task: BGTaskScheduler on iOS, WorkManager on Android)
+     re-runs the consensus and fires a LOCAL notification via
+     `expo-notifications` (`scheduleNotificationAsync`, immediate trigger) if a
+     rule trips.
+- Store last-seen consensus state per place in AsyncStorage. No accounts, no
+  tokens leave the device.
+- Trade-off we accept: iOS decides when background tasks run (often a few times
+  a day, more overnight/on charger), so an alert can lag by hours. Rules are
+  about multi-day calls firming up, so that's fine. The OS also batches the
+  forecast fetch with the widget refresh, so alerts add zero extra API calls.
+- Cost: $0. No Firebase project needed for v1.2.
+- If we ever need timely pushes, revisit then (Cloudflare Worker cron is the
+  cheapest option); not planned.
 
 ### Needs
-- Development build (Expo Go can't receive remote push on iOS).
-- APNs key from the Apple developer account; FCM credentials for Android.
-  Use our own (new) Apple developer account, NOT Ethan's work account.
-  iOS remote push is blocked until that account exists.
-- Commercial Open-Meteo plan once distributed (server calls count too).
+- Development build (background tasks + notifications).
+- No APNs key or FCM credentials (local notifications only). Still use our own
+  Apple developer account, NOT Ethan's work account, for builds/TestFlight.
+- Commercial Open-Meteo plan once distributed.
 
 ### Effort / risk
-- About 4-6 days including server.
+- About 2-3 days (no server).
 - Risk: alert fatigue. Start conservative, log how often each rule would fire
   for Indy over 2 weeks before turning pushes on.
 
@@ -152,7 +157,26 @@ condition, rain chance and the confidence dot.
   code. Android is opt-in via the `enableAndroid` plugin option.
 - Widget code runs in an isolated runtime with no fetching, so the app writes
   a precomputed timeline (next ~12h + 3 days) whenever it refreshes, and the
-  background task refreshes it opportunistically.
+  background task refreshes it opportunistically. No push-driven widget
+  updates (cost rule above).
+- Built (Dec 18):
+  - `src/widgets/Forecast.ios.tsx`: one widget kind `SkyCastForecast`,
+    systemSmall / systemMedium / accessoryRectangular / accessoryInline /
+    accessoryCircular. Tap opens `skycast://day/<date>`.
+  - `src/widgets/Forecast.android.tsx`: single snapshot (Android has no
+    timelines), today + next 3 days.
+  - `src/widgetData.ts`: builds 13 hourly timeline entries from the same
+    weighted, peak-corrected consensus the app shows; entries 6h+ past the
+    fetch are marked stale (dimmed dots). Saves the place/unit/weights/peak
+    correction so the background task can rebuild without extra calls.
+  - `src/backgroundRefresh.ts`: `skycast-refresh` task, minimumInterval 60 min
+    (OS decides actual timing). Defined from index.ts.
+  - App handles `skycast://day/YYYY-MM-DD` and jumps to that day.
+- To try: `npx expo prebuild --clean` then `npx expo run:ios` / `run:android`
+  (dev build). App Group `group.com.ethantyink.skycast` is generated by the
+  plugin; on a device it needs our own paid team (not the work account).
+- TODO: on-device check of layouts (only typechecked + bundled so far), test
+  the task with `triggerTaskWorkerForTestingAsync`.
 - Config via `app.json` plugin, no edits to `ios/` or `android/` by hand.
 
 ### Needs
@@ -174,7 +198,8 @@ personal thresholds, "why do models disagree" AI explainer, Pro tier (model
 maps, forecast replay, CSV export).
 
 ## Open questions for Ethan
-- Server: decided, Firebase (own project). Needs Blaze plan + budget alert.
+- Server: decided Dec 18, none. Refresh only on app load / background refresh
+  (supersedes the Firebase plan).
 - Apple account: decided, do NOT use the work account; wait for our own
   developer account before APNs/TestFlight/App Store setup.
-- Should the scoreboard be visible to everyone or behind a "Details" tap?
+- Scoreboard: decided, behind a "Details" tap.
