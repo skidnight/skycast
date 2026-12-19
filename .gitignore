@@ -41,3 +41,7 @@ yarn-error.*
 /android
 .logs/
 /release/
+
+# Web build (Cloudflare Pages)
+dist-web/
+.wrangler/
