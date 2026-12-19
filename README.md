@@ -20,9 +20,43 @@ Built with Expo / React Native. Runs on iOS, Android and the web. No API keys re
 - **Radar**: animated, scrubbable radar on a Leaflet map. In the US it uses NEXRAD composite reflectivity with classic NWS dBZ colors and a legend (past hour in 5-minute frames); elsewhere it falls back to RainViewer.
 - **Sources view**: model-by-model grid so you can see exactly who said what.
 - **Severe weather alerts**: active NWS watches/warnings/advisories for the location, color-coded by severity, tap for details (US).
+- **Accuracy scorecard**: a "track record" card that grades the forecast SkyCast actually showed against what really happened at your spot over the last 10 or 30 days (see [below](#accuracy-scorecard)).
+- **Peak correction**: highs and lows built from hourly model data are nudged by a per-place bias the scorecard learns, so they match what a real thermometer records.
 - **Verification**: each model's next-day hourly temperature forecasts over the past 7 days are scored against the nearest NWS station's observations (blended model analysis outside the US). More accurate models get more weight in the consensus; toggle it off in the Sources tab.
 - **Saved locations**: star a place to pin it; last place, units and weighting choice persist between launches.
 - City search, current-location support, and a °F / °C toggle.
+- **Widgets (in progress)**: home-screen widgets with the forecast and confidence dot via `expo-widgets`, refreshed on-device in the background. Needs a development build (not Expo Go).
+
+## Accuracy scorecard
+
+Most weather apps never tell you how often they were wrong. SkyCast does. The scorecard ("Our track record here") answers one question: **how close was the forecast we showed you to what actually happened, at this location?**
+
+Where to find it: on the Today screen, tap **🎯 Track record · Details ›** (it appears once there's enough history). That opens the Sources tab with the scorecard expanded. On the Sources tab it starts collapsed; tap **Details ›** to open it. Switch between the last **10 days** and **30 days** with the pills at the top.
+
+### What gets graded
+
+- **The consensus, not a single model.** For every past hour, the Open-Meteo Previous Runs API tells us what each model predicted 1 day and 3 days earlier. SkyCast rebuilds its own weighted-median consensus from those runs (same weights the app uses) and takes each day's high and low, so the grade reflects the blended forecast you would have seen.
+- **The truth.** In the US, the nearest NWS (ASOS/AWOS) station's official daily max, min and rainfall, via the Iowa Environmental Mesonet daily summaries. Outside the US there's no station feed, so the truth is the average of the models' own analyses, and the card labels it "estimated".
+- Only completed days count (today is skipped), and nothing is shown until there are at least 7 scored days.
+
+### What the card shows
+
+- **Headline**: "Highs within 2°F on 7 of 10 days" (1°C in Celsius). If it's been a bad stretch (highs off by 4°F / 2°C or more on average) it says so plainly: "Rough stretch: highs off 5°F on average."
+- **1 day out / 3 days out**: how many days the high landed within the tolerance, plus the average error (±) for highs and lows at each lead time.
+- **Rain call**: SkyCast "calls it wet" when at least 40% of the (weighted) models forecast 0.01 in / 0.25 mm or more that day, the same rule as the app's 40% precip threshold. The card counts days it got right, rain it caught, rain it missed and false alarms.
+- **vs models**: the consensus's average high error next to the best single model's, so you can see whether blending actually beat the best individual model.
+- **Chart**: forecast high 1 day out (blue dot) vs the actual high (white dot) for each day. The line between them is green when it was within tolerance and red when it wasn't. The small bar under each day is the rain call: caught, missed, false alarm, or correctly dry.
+- **Peak correction note**: how much highs and lows are being nudged at this place, and how the uncorrected forecast would have scored.
+
+### Peak correction
+
+Highs built from hourly model temperatures tend to miss the true afternoon peak, and lows miss the true overnight minimum, which a station's max/min thermometer catches. So raw highs run a little cool and lows a little warm. For each place and lead time SkyCast learns the average miss over the last 21 scored days (needs at least 7; single-day busts are clipped at ±8°F and the total shift is capped at ±3°F) and adds it back to the hourly-built sources (Open-Meteo models and MET Norway). NWS, Pirate Weather and Tomorrow.io publish true max/min values and are left alone.
+
+The scorecard applies this **walk-forward**: each day is corrected using only the days before it, so the grades show what the corrected forecast would really have scored, not a hindsight fit.
+
+### Cost and caching
+
+Everything runs on-device from free, keyless APIs; there's no SkyCast server. Results are cached per place for 6 hours (one extra API call per place per refresh). Logic lives in `src/scoreboard.ts`.
 
 ## Data sources
 
@@ -64,7 +98,8 @@ Then press `i` (iOS simulator), `a` (Android emulator) or `w` (web), or scan the
 Build a static web version:
 
 ```bash
-npx expo export --platform web   # output in dist/
+npm run build:web    # output in dist-web/
+npm run deploy:web   # build + deploy to Cloudflare Pages (needs wrangler login)
 ```
 
 Native builds use EAS; see [DISTRIBUTION.md](DISTRIBUTION.md).
@@ -76,6 +111,10 @@ App.tsx              UI: tabs, daily / 10-day / sources views
 src/sources.ts       Fetchers: Open-Meteo models, NWS, MET Norway, optional keyed APIs, alerts
 src/consensus.ts     Merges sources into a (weighted) consensus forecast + confidence score
 src/verification.ts  Scores models against recent observations -> consensus weights
+src/scoreboard.ts    Accuracy scorecard + per-place peak correction
+src/widgets/         Home-screen widgets (expo-widgets)
+src/widgetData.ts    Data snapshot shared with the widgets
+src/backgroundRefresh.ts  On-device background refresh for widgets
 src/storage.ts       Saved locations + preferences (AsyncStorage)
 src/Radar.tsx        Leaflet radar (WebView on native, iframe on web)
 src/weatherCodes.ts  WMO weather code -> label / icon mapping
@@ -83,11 +122,11 @@ src/weatherCodes.ts  WMO weather code -> label / icon mapping
 
 ## Roadmap
 
-Next up is v1.2, "the honest forecast" (details in [docs/ROADMAP-v1.2.md](docs/ROADMAP-v1.2.md)):
+v1.2, "the honest forecast" (details in [docs/ROADMAP-v1.2.md](docs/ROADMAP-v1.2.md)):
 
-- Local accuracy scoreboard: how often our consensus was right for your spot (temperature and precipitation)
-- Confidence-change alerts: push when an uncertain day firms up or the rain call flips
-- Home-screen and lock-screen widgets with the confidence dot (via `expo-widgets`, needs a development build)
+- [x] Local accuracy scorecard (temperature and precipitation) with per-place peak correction
+- [ ] Home-screen and lock-screen widgets with the confidence dot (started; via `expo-widgets`, needs a development build)
+- [ ] Confidence-change alerts: notify when an uncertain day firms up or the rain call flips (redesigned to run on-device, no server)
 
 Suggestions and pull requests are welcome.
 
