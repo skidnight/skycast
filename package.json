@@ -32,7 +32,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "build:web": "expo export --platform web --output-dir dist-web",
-    "deploy:web": "npm run build:web && wrangler pages deploy dist-web --project-name skycast --branch main"
+    "deploy:web": "npm run build:web && npx wrangler pages deploy dist-web --project-name skycast --branch main"
   },
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0"
