@@ -11,7 +11,7 @@ const ForecastWidget = (props: ForecastWidgetProps, env: WidgetEnvironment) => {
   const CONF: Record<string, string> = { high: '#22c55e', medium: '#eab308', low: '#ef4444', 'n/a': '#64748b' };
   const BG = '#0b1220';
   const DIM = '#8ea0bb';
-  const r = (x: number | null) => (x == null ? '—' : String(Math.round(x)));
+  const r = (x?: number | null) => (x == null ? '—' : String(Math.round(x)));
   const today = props.days[0];
   const dotOpacity = props.stale ? 0.35 : 1;
   const link = (date?: string) => widgetURL(date ? `skycast://day/${date}` : 'skycast://');

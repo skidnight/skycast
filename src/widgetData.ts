@@ -8,7 +8,7 @@ import { calibrationFor, type Calibration } from './scoreboard';
 import { fetchAll, type Place, type SourceForecast } from './sources';
 import { wx } from './weatherCodes';
 import ForecastWidget from './widgets/Forecast';
-import type { ForecastWidgetProps, WidgetDay } from './widgets/types';
+import { plistSafe, type ForecastWidgetProps, type WidgetDay } from './widgets/types';
 
 const CTX_KEY = 'skycast.widget.ctx.v1';
 export const STALE_MS = 6 * 3600e3;
@@ -66,8 +66,9 @@ const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).pad
 function push(entries: { date: Date; props: ForecastWidgetProps }[]) {
   if (!entries.length || Platform.OS === 'web') return;
   try {
-    if (Platform.OS === 'ios') ForecastWidget.updateTimeline(entries);
-    else ForecastWidget.updateSnapshot(entries[0].props); // Android has no timelines
+    const safe = entries.map((e) => ({ date: e.date, props: plistSafe(e.props) }));
+    if (Platform.OS === 'ios') ForecastWidget.updateTimeline(safe);
+    else ForecastWidget.updateSnapshot(safe[0].props); // Android has no timelines
   } catch {
     // widget extension missing (Expo Go / web): ignore
   }

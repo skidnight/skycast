@@ -18,7 +18,7 @@ export type WidgetDay = {
 export type ForecastWidgetProps = {
   place: string;
   unit: 'F' | 'C';
-  temp: number | null; // consensus temp for this timeline entry's hour
+  temp?: number | null; // consensus temp for this timeline entry's hour
   icon: string;
   updated: number; // ms epoch of the forecast fetch
   updatedAt: string; // "2:15 PM", for Android which can't render relative dates
@@ -30,7 +30,6 @@ export type ForecastWidgetProps = {
 export const EMPTY_WIDGET: ForecastWidgetProps = {
   place: 'SkyCast',
   unit: 'F',
-  temp: null,
   icon: '·',
   updated: 0,
   updatedAt: '',
@@ -38,3 +37,11 @@ export const EMPTY_WIDGET: ForecastWidgetProps = {
   agree: 'Open SkyCast to load the forecast',
   days: [],
 };
+
+// iOS stores widget props in UserDefaults, which only accepts property-list values:
+// a null anywhere (e.g. temp: null) raises an NSException that surfaces in JS as
+// "Exception in HostFunction: <unknown>". Drop null/undefined keys before handing
+// props to native; the widget treats a missing value the same as null.
+export function plistSafe<T>(props: T): T {
+  return JSON.parse(JSON.stringify(props, (_k, v) => (v === null ? undefined : v)));
+}

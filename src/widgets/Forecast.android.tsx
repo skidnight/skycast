@@ -9,7 +9,7 @@ import { EMPTY_WIDGET, type ForecastWidgetProps } from './types';
 const ForecastWidget = (props: ForecastWidgetProps) => {
   'widget';
   const CONF: Record<string, string> = { high: '#22c55e', medium: '#eab308', low: '#ef4444', 'n/a': '#64748b' };
-  const r = (x: number | null) => (x == null ? '—' : String(Math.round(x)));
+  const r = (x?: number | null) => (x == null ? '—' : String(Math.round(x)));
   const today = props.days[0];
   const dot = (c: string) => (props.stale ? '#64748b' : CONF[c]);
   return (
