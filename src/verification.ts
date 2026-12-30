@@ -2,11 +2,17 @@
 // then use those scores to weight the consensus.
 //
 // Forecasts: Open-Meteo Previous Runs API gives, for every past hour, what each model
-// predicted ~24h earlier (temperature_2m_previous_day1).
+// predicted ~24h earlier (temperature_2m_previous_day1). It isn't in Open-Meteo's commercial
+// Standard plan, so it's only used when trackRecord/plan.ts allows it; otherwise (or if it fails)
+// the models' 1-day-ahead hourly temps the app saved on this device are scored instead
+// (trackRecord/snapshots.ts), which needs DEVICE_MIN_HOURS of history first.
 // Truth: in the US, hourly observations from the nearest NWS station. Elsewhere we fall
 // back to the models' own analyses (hour-0 values) averaged together, which is a weaker
 // reference and is labelled as such in the UI.
 import { getJson, MODELS, nwsPoint, openMeteoUrl, type Place, type Units } from './sources';
+import { previousRunsAllowed } from './trackRecord/plan';
+import { loadTrackFor } from './trackRecord/snapshots';
+import { fetchRecentAnalysis, snapshotsAsVerificationRuns } from './trackRecord/trackRecord';
 
 export type ModelScore = { id: string; name: string; mae: number; bias: number; n: number };
 export type Verification = {
@@ -17,6 +23,7 @@ export type Verification = {
 };
 
 const DAYS = 7;
+const DEVICE_MIN_HOURS = 72; // on-device: at least ~3 days of saved forecasts per model before weighting
 const hourKey = (iso: string) => iso.slice(0, 13); // "YYYY-MM-DDTHH" (UTC)
 
 async function stationObs(p: Place, u: Units): Promise<{ label: string; byHour: Map<string, number> } | null> {
@@ -53,7 +60,7 @@ async function stationObs(p: Place, u: Units): Promise<{ label: string; byHour: 
   }
 }
 
-export async function fetchVerification(p: Place, u: Units): Promise<Verification | null> {
+async function fetchPreviousDay1(p: Place, u: Units): Promise<any | null> {
   const q = new URLSearchParams({
     latitude: String(p.lat),
     longitude: String(p.lon),
@@ -64,15 +71,33 @@ export async function fetchVerification(p: Place, u: Units): Promise<Verificatio
     timezone: 'GMT',
     temperature_unit: u.temp === 'F' ? 'fahrenheit' : 'celsius',
   });
-  let d: any;
   try {
-    d = await getJson(openMeteoUrl(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`));
+    return await getJson(openMeteoUrl(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`));
   } catch {
     return null;
   }
+}
+
+export async function fetchVerification(p: Place, u: Units, opts: { backfill?: boolean } = {}): Promise<Verification | null> {
+  let d: any = null;
+  let days = DAYS;
+  let minHours = 24;
+  let obs: Awaited<ReturnType<typeof stationObs>> | undefined;
+  if (opts.backfill ?? previousRunsAllowed()) d = await fetchPreviousDay1(p, u);
+  if (!d) {
+    const track = await loadTrackFor(p);
+    if (!track) return null;
+    obs = await stationObs(p, u);
+    const analysis = obs ? null : await fetchRecentAnalysis(p, u, DAYS, { hourly: 'temperature_2m', timezone: 'GMT' });
+    const dev = snapshotsAsVerificationRuns(track, analysis, u, Date.now(), DAYS);
+    if (!dev) return null;
+    d = dev;
+    days = dev.days;
+    minHours = DEVICE_MIN_HOURS;
+  }
   const times: string[] = d.hourly.time;
   const now = Date.now();
-  const obs = await stationObs(p, u);
+  if (obs === undefined) obs = await stationObs(p, u);
 
   // fallback truth: mean of model analyses at each hour
   let truth: Map<string, number>;
@@ -102,7 +127,7 @@ export async function fetchVerification(p: Place, u: Units): Promise<Verificatio
       sum += f - o;
       n++;
     });
-    if (n >= 24) scores.push({ id: m.id, name: m.name, mae: abs / n, bias: sum / n, n });
+    if (n >= minHours) scores.push({ id: m.id, name: m.name, mae: abs / n, bias: sum / n, n });
   }
   if (scores.length < 2) return null;
   scores.sort((a, b) => a.mae - b.mae);
@@ -114,5 +139,5 @@ export async function fetchVerification(p: Place, u: Units): Promise<Verificatio
   const avg = raw.reduce((a, b) => a + b, 0) / raw.length;
   const weights: Record<string, number> = {};
   scores.forEach((s, i) => (weights[s.id] = raw[i] / avg));
-  return { days: DAYS, truth: label, scores, weights };
+  return { days, truth: label, scores, weights };
 }

@@ -32,6 +32,7 @@ export type SourceForecast = {
   daily: DailyPoint[];
   hourly: HourlyPoint[];
   text?: Record<string, string>; // date -> narrative (NWS)
+  utcOffset?: number; // place's UTC offset in seconds (set on Open-Meteo model sources; dates/times above are local)
 };
 
 export type Place = { name: string; lat: number; lon: number; country?: string; admin1?: string };
@@ -115,7 +116,7 @@ export async function fetchOpenMeteo(p: Place, u: Units): Promise<{ sources: Sou
       pop: hv('precipitation_probability')[i] ?? null,
       code: hv('weather_code')[i] ?? null,
     }));
-    return { id: m.id, name: m.name, daily, hourly };
+    return { id: m.id, name: m.name, daily, hourly, utcOffset: (d.utc_offset_seconds as number) ?? 0 };
   });
   return { sources, utcOffset: (d.utc_offset_seconds as number) ?? 0 };
 }

@@ -35,7 +35,9 @@ Where to find it: on the Today screen, tap **🎯 Track record · Details ›** 
 
 ### What gets graded
 
-- **The consensus, not a single model.** For every past hour, the Open-Meteo Previous Runs API tells us what each model predicted 1 day and 3 days earlier. SkyCast rebuilds its own weighted-median consensus from those runs (same weights the app uses) and takes each day's high and low, so the grade reflects the blended forecast you would have seen.
+- **The consensus, not a single model.** Whenever the app fetches a forecast it saves, on the device, what each model says about tomorrow and three days out (each model's hourly temps and daily precip; once per place per day, the first fetch of the day wins). Once a day is over, SkyCast rebuilds its own weighted-median consensus from those saved forecasts (same weights the app uses) and takes the day's high and low, so the grade reflects the blended forecast you would have seen.
+- **Built on your device, one day at a time.** There's no server, so the track record starts empty: the card says "Building your track record here: N of 7 days so far" until 7 days are graded. Days nobody checked the weather for a place (and the OS didn't run the background refresh) have no saved forecast and are skipped. Snapshots are kept for 45 days and at most 12 places (saved places last to go), well under 1 MB.
+- **Optional Previous Runs backfill.** Open-Meteo's Previous Runs API can reconstruct the last 31 days at once, but it isn't in the commercial Standard plan. It's used only when `src/trackRecord/plan.ts` allows it: by default only without an API key (free, non-commercial hosts), or with `EXPO_PUBLIC_OPEN_METEO_PREVIOUS_RUNS=1` when the paid plan includes it. `=0` forces the on-device path (handy for testing what Standard users see). Grading is identical either way (`computeScoreboard`).
 - **The truth.** In the US, the nearest NWS (ASOS/AWOS) station's official daily max, min and rainfall, via the Iowa Environmental Mesonet daily summaries. Outside the US there's no station feed, so the truth is the average of the models' own analyses, and the card labels it "estimated".
 - Only completed days count (today is skipped), and nothing is shown until there are at least 7 scored days.
 
@@ -56,7 +58,7 @@ The scorecard applies this **walk-forward**: each day is corrected using only th
 
 ### Cost and caching
 
-Everything runs on-device from free, keyless APIs; there's no SkyCast server. Results are cached per place for 6 hours (one extra API call per place per refresh). Logic lives in `src/scoreboard.ts`.
+Everything runs on-device; there's no SkyCast server. Grades are cached per place for 6 hours (and recomputed when another day completes). On-device grading calls IEM in the US, or one Open-Meteo Forecast API request with `past_days` elsewhere (for the estimated truth); no Previous Runs call unless the backfill is allowed. Logic lives in `src/trackRecord/` (snapshots, plan gate, device grading) and `src/scoreboard.ts` (grading, peak correction).
 
 ## Data sources
 
@@ -69,7 +71,7 @@ All free and keyless:
 | [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) | US NEXRAD radar tiles |
 | [RainViewer](https://www.rainviewer.com/api.html) | Radar outside the US |
 | [MET Norway](https://api.met.no/) Locationforecast | Extra global model source |
-| Open-Meteo Previous Runs API + NWS station observations | Model verification |
+| Forecasts saved on the device (or the Open-Meteo Previous Runs API when allowed) + NWS station observations | Model verification |
 | NWS `/alerts/active` | Severe weather alerts |
 | Open-Meteo geocoding | City search |
 
@@ -80,6 +82,7 @@ Optional keyed sources (enabled when the key is set, e.g. in `.env.local`):
 | `EXPO_PUBLIC_PIRATE_WEATHER_KEY` | [Pirate Weather](https://pirateweather.net/) |
 | `EXPO_PUBLIC_TOMORROW_KEY` | [Tomorrow.io](https://www.tomorrow.io/weather-api/) |
 | `EXPO_PUBLIC_OPEN_METEO_API_KEY` | Open-Meteo commercial plan: every Open-Meteo call (forecast, Previous Runs, geocoding) switches to the `customer-` hosts with `&apikey=`. Unset = free non-commercial hosts. |
+| `EXPO_PUBLIC_OPEN_METEO_PREVIOUS_RUNS` | Previous Runs backfill for the track record and model weighting. Unset = only without a key; `1` = the paid plan includes it (Professional+); `0` = never (on-device only). |
 
 Please respect each provider's terms of use and rate limits.
 
@@ -115,6 +118,7 @@ src/sources.ts       Fetchers: Open-Meteo models, NWS, MET Norway, optional keye
 src/consensus.ts     Merges sources into a (weighted) consensus forecast + confidence score
 src/verification.ts  Scores models against recent observations -> consensus weights
 src/scoreboard.ts    Accuracy scorecard + per-place peak correction
+src/trackRecord/     On-device forecast snapshots, Previous Runs gate, device-built track record
 src/widgets/         Home-screen widgets (expo-widgets)
 src/widgetData.ts    Data snapshot shared with the widgets
 src/backgroundRefresh.ts  On-device background refresh for widgets

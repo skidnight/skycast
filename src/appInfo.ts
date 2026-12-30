@@ -26,7 +26,7 @@ export const CREDITS: Credit[] = [
   {
     name: 'Open-Meteo',
     line: 'Weather data by Open-Meteo.com',
-    used: 'Model forecasts (Forecast API), the accuracy scorecard and model weighting (Previous Runs API), and city search (Geocoding API).',
+    used: 'Model forecasts (Forecast API; its recent past is the scorecard\'s estimated truth outside the US), city search (Geocoding API), and, where enabled, past model runs to backfill the scorecard and model weighting (Previous Runs API).',
     licence: 'CC BY 4.0',
     url: 'https://open-meteo.com/',
     licenceUrl: 'https://open-meteo.com/en/licence',

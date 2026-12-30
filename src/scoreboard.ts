@@ -74,10 +74,10 @@ const ymd = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pa
 const fToU = (f: number, u: Units) => (u.temp === 'F' ? f : ((f - 32) * 5) / 9);
 const inToU = (x: number, u: Units) => (u.temp === 'F' ? x : x * 25.4);
 
-type Truth = { label: string; estimated: boolean; byDate: Map<string, { hi: number | null; lo: number | null; precip: number | null }> };
+export type Truth = { label: string; estimated: boolean; byDate: Map<string, { hi: number | null; lo: number | null; precip: number | null }> };
 
 // --- truth: IEM daily summaries for the nearest NWS (ASOS/AWOS) station ---
-async function stationDaily(p: Place, u: Units, dates: string[]): Promise<Truth | null> {
+export async function stationDaily(p: Place, u: Units, dates: string[]): Promise<Truth | null> {
   try {
     const pt = await nwsPoint(p);
     const st = await getJson(pt.properties.observationStations, { Accept: 'application/geo+json' });
