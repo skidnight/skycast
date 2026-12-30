@@ -6,7 +6,8 @@
 // Rain call: a model "says wet" if it had >= 0.01 in (0.25 mm) that day; the consensus calls it wet
 // when >= 40% of the (weighted) models do, mirroring the app's pop >= 40 rule.
 // Truth: in the US, the nearest NWS station's official daily max/min/precip via the Iowa Environmental
-// Mesonet daily summaries. Elsewhere, the models' own analyses, labelled "estimated".
+// Mesonet daily summaries, with timeouts, an api.weather.gov fallback and an on-device cache (see
+// observations.ts). Elsewhere, the models' own analyses, labelled "estimated".
 //
 // Peak correction: highs built from hourly model temps miss the true afternoon peak (and lows miss the
 // true overnight minimum) that a station's continuous max/min thermometer records, so raw highs run
@@ -15,7 +16,8 @@
 // it), so the grades are what the corrected forecast would really have scored, not a hindsight fit.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { weightedMedian, type Weights } from './consensus';
-import { getJson, MODELS, nwsPoint, openMeteoUrl, type Place, type Units } from './sources';
+import { fetchStationDaily } from './observations';
+import { getJson, MODELS, openMeteoUrl, type Place, type Units } from './sources';
 
 export type Lead = 1 | 3;
 export type DayScore = {
@@ -71,48 +73,14 @@ const CAL_MIN = 7; // ...and only once we have at least this many
 const WET_IN = 0.01;
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-const fToU = (f: number, u: Units) => (u.temp === 'F' ? f : ((f - 32) * 5) / 9);
-const inToU = (x: number, u: Units) => (u.temp === 'F' ? x : x * 25.4);
 
-type Truth = { label: string; estimated: boolean; byDate: Map<string, { hi: number | null; lo: number | null; precip: number | null }> };
+export type Truth = { label: string; estimated: boolean; byDate: Map<string, { hi: number | null; lo: number | null; precip: number | null }> };
 
-// --- truth: IEM daily summaries for the nearest NWS (ASOS/AWOS) station ---
-async function stationDaily(p: Place, u: Units, dates: string[]): Promise<Truth | null> {
-  try {
-    const pt = await nwsPoint(p);
-    const st = await getJson(pt.properties.observationStations, { Accept: 'application/geo+json' });
-    for (const f of (st.features ?? []).slice(0, 3) as any[]) {
-      const nwsId: string = f.properties.stationIdentifier;
-      const iemId = /^K[A-Z0-9]{3}$/.test(nwsId) ? nwsId.slice(1) : nwsId;
-      const meta = await getJson(`https://mesonet.agron.iastate.edu/api/1/station/${iemId}.json`).catch(() => null);
-      const net: string | undefined = meta?.data?.find((x: any) => /_(ASOS|AWOS|DCP)$/.test(x.network))?.network;
-      if (!net) continue;
-      const months = Array.from(new Set(dates.map((d) => d.slice(0, 7))));
-      const parts = await Promise.all(
-        months.map((m) =>
-          getJson(`https://mesonet.agron.iastate.edu/api/1/daily.json?station=${iemId}&network=${net}&year=${+m.slice(0, 4)}&month=${+m.slice(5, 7)}`).catch(() => null),
-        ),
-      );
-      const byDate: Truth['byDate'] = new Map();
-      for (const part of parts) {
-        for (const r of (part?.data ?? []) as any[]) {
-          if (r.max_tmpf == null && r.min_tmpf == null) continue;
-          byDate.set(r.date, {
-            hi: r.max_tmpf == null ? null : fToU(r.max_tmpf, u),
-            lo: r.min_tmpf == null ? null : fToU(r.min_tmpf, u),
-            precip: r.precip == null ? null : inToU(r.precip, u),
-          });
-        }
-      }
-      if (dates.filter((d) => byDate.has(d)).length >= 7) {
-        const name = f.properties.name ?? nwsId;
-        return { label: `${name} (${nwsId}) official daily obs`, estimated: false, byDate };
-      }
-    }
-    return null;
-  } catch {
-    return null; // outside the US, or NWS/IEM down
-  }
+// --- truth: the nearest NWS (ASOS/AWOS) station's daily obs: IEM, NWS fallback, cached on device ---
+// utcOffsetSec (Open-Meteo's utc_offset_seconds) buckets NWS fallback obs into local days; without it, a
+// longitude estimate is used. Never throws; null = no station obs (outside the US, or nothing usable).
+export function stationDaily(p: Place, u: Units, dates: string[], utcOffsetSec = Math.round(p.lon / 15) * 3600): Promise<Truth | null> {
+  return fetchStationDaily(p, u, dates, utcOffsetSec);
 }
 
 // Pure scoring step, separated from fetching so it can be tested offline.
@@ -319,7 +287,7 @@ export async function fetchScoreboard(p: Place, u: Units, weights?: Weights): Pr
   const off = (prev.utc_offset_seconds as number) ?? 0;
   const today = ymd(new Date(Date.now() + off * 1000));
   const dates: string[] = Array.from(new Set((prev.hourly.time as string[]).map((t) => t.slice(0, 10)))).filter((d) => d < today);
-  const truth = await stationDaily(p, u, dates);
+  const truth = await stationDaily(p, u, dates, off);
   const sb = computeScoreboard(prev, truth, u, weights, p.name, today);
   if (sb) AsyncStorage.setItem(key, JSON.stringify(sb)).catch(() => {});
   return sb;
