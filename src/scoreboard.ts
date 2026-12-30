@@ -15,7 +15,7 @@
 // it), so the grades are what the corrected forecast would really have scored, not a hindsight fit.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { weightedMedian, type Weights } from './consensus';
-import { getJson, MODELS, nwsPoint, type Place, type Units } from './sources';
+import { getJson, MODELS, nwsPoint, openMeteoUrl, type Place, type Units } from './sources';
 
 export type Lead = 1 | 3;
 export type DayScore = {
@@ -295,7 +295,7 @@ export async function fetchPreviousRuns(p: Place, u: Units): Promise<any> {
     temperature_unit: u.temp === 'F' ? 'fahrenheit' : 'celsius',
     precipitation_unit: u.temp === 'F' ? 'inch' : 'mm',
   });
-  return getJson(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`);
+  return getJson(openMeteoUrl(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`));
 }
 
 const CACHE_MS = 6 * 3600e3;

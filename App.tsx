@@ -13,6 +13,7 @@ import { calibrationFor, fetchScoreboard, type Scoreboard, type WindowStats } fr
 import { writeWidgets } from './src/widgetData';
 import { registerBackgroundRefresh } from './src/backgroundRefresh';
 import SourceTable, { HourlyNote, ModelHighsNote } from './src/SourceTable';
+import AttributionFooter from './src/AttributionFooter';
 
 const DEFAULT: Place = { name: 'Indianapolis', lat: 39.7684, lon: -86.1581, admin1: 'Indiana', country: 'US' };
 type Tab = 'today' | '10day' | 'radar' | 'sources';
@@ -238,6 +239,7 @@ function SkyCast() {
               <VerificationCard v={verif} loading={verifLoading} unit={unit} on={weightOn} setOn={setWeightOn} />
             </>
           )}
+          <AttributionFooter />
         </ScrollView>
       )}
     </SafeAreaView>

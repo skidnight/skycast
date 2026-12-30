@@ -79,8 +79,11 @@ Optional keyed sources (enabled when the key is set, e.g. in `.env.local`):
 | --- | --- |
 | `EXPO_PUBLIC_PIRATE_WEATHER_KEY` | [Pirate Weather](https://pirateweather.net/) |
 | `EXPO_PUBLIC_TOMORROW_KEY` | [Tomorrow.io](https://www.tomorrow.io/weather-api/) |
+| `EXPO_PUBLIC_OPEN_METEO_API_KEY` | Open-Meteo commercial plan: every Open-Meteo call (forecast, Previous Runs, geocoding) switches to the `customer-` hosts with `&apikey=`. Unset = free non-commercial hosts. |
 
 Please respect each provider's terms of use and rate limits.
+
+Credits and licences for every service the app calls are listed in the in-app **About & data sources** screen (footer link; `src/appInfo.ts`). The radar map shows its Esri / RainViewer / IEM credits on the map.
 
 ## Getting started
 
@@ -118,6 +121,10 @@ src/backgroundRefresh.ts  On-device background refresh for widgets
 src/storage.ts       Saved locations + preferences (AsyncStorage)
 src/Radar.tsx        Leaflet radar (WebView on native, iframe on web)
 src/weatherCodes.ts  WMO weather code -> label / icon mapping
+src/reconcile.ts     Keeps displayed numbers consistent (invariant check, hourly-strip caption)
+src/SourceTable.tsx  Per-source table (peak-corrected rows, raw on tap)
+src/AboutScreen.tsx  About & data sources (credits, privacy, support); data in src/appInfo.ts
+src/__tests__/       Jest unit tests (npm test), fixtures in src/__fixtures__/
 ```
 
 ## Roadmap

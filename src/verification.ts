@@ -6,7 +6,7 @@
 // Truth: in the US, hourly observations from the nearest NWS station. Elsewhere we fall
 // back to the models' own analyses (hour-0 values) averaged together, which is a weaker
 // reference and is labelled as such in the UI.
-import { getJson, MODELS, nwsPoint, type Place, type Units } from './sources';
+import { getJson, MODELS, nwsPoint, openMeteoUrl, type Place, type Units } from './sources';
 
 export type ModelScore = { id: string; name: string; mae: number; bias: number; n: number };
 export type Verification = {
@@ -66,7 +66,7 @@ export async function fetchVerification(p: Place, u: Units): Promise<Verificatio
   });
   let d: any;
   try {
-    d = await getJson(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`);
+    d = await getJson(openMeteoUrl(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`));
   } catch {
     return null;
   }

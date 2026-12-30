@@ -1,6 +1,6 @@
 // Animated precipitation radar on a Leaflet map (NEXRAD/IEM in the US, RainViewer elsewhere).
 // Native: rendered in a WebView. Web: rendered in an iframe via srcdoc.
-import { Platform, View } from 'react-native';
+import { Linking, Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { createElement } from 'react';
 
@@ -22,6 +22,13 @@ const LEGEND: [string, number][] = [
 const N0Q_PALETTE =
   '00000085718f85728f86738d87758b87768b887789897987897a878a7b858b7d848b7e848c7f828d81808d82808e837e8f847c8f857c90877b918879918979928b77938d759691539894579b975b9d9a60a09d64a3a068a5a36da8a671aaa976adac7ab0af7eb2b283b7b88cbabb90bdbe94bfc199c2c49dc4c7a2c7caa6cacdaaccd0afd2d4b4cfd2b4c9ccb4c6c9b4c3c7b4c0c4b4bdc1b4b9beb4b6bbb4b3b9b4b0b6b4adb3b4aab0b4a4abb4a0a8b49da5b49aa2b497a0b4949db4919ab4949bb59098b48c95b38892b2808cb07c89af7886ae7483ac7080ab6c7daa6779a96376a85f73a75b70a6576da44f67a24b64a14761a0435e9f415b9e4361a24568a6486faa4a76ae4d7db24f84b6518bbb5699c3599fc75ba6cb5eadcf60b4d462bbd865c2dc67c9e06ad0e46fd6e868d6d759d6b352d6a24bd69043d67e3cd66d35d65b11d51811d11710cd1710c81610c4160fbc150fb7140eb3140eaf130eab130da6120da2120d9e110c99110c95100c91100b880f0b840e0a800e0a7c0d0a770d09730c096f0c096b0b08660b08620a095e09327308467d085b88076f9207849d0698a806adb205c1bd05d6c704ead204ffe200ffd800ffd300ffce00ffc900ffc400ffc000ffbb00ffb600ffb100ffac00ffa700ffa200ff9900ff9400ff8f00ff8a00ff8500ff8000ff0000f80000f10000ea0000e30000d50000cd0000c60000bf0000b80000b10000aa0000a300009b00009400008d00007f0000780000710000fffffffff5ffffeaffffdfffffd4ffffc9ffffbeffffb3ffff9dffff92ffff75fffc6bfdf960faf656f7f34bf4f040f1ed36efea2bece720e9e10be3b200ffac00fca400f79b00f49300ef8800ea8300e87900e27200dd6900db05ecf005ebf005eaf005dde005dce005dbe005cdd005ccd004bdc004bcc004bbc004aeb004adb0049ea0049da0049ca0038e90038d90038c90037e80037d80036f70036e70036d70025f60025e60024f50024e50024d50023f40023e40023d40013030012f30012020011f20011e203a67b53a66b53a65b53a64b53a63b53a62b5';
 
+// On-map credits. Esri requires "Powered by Esri" plus the basemap's data providers (the service's
+// copyrightText) on the map; RainViewer asks for "Weather data by RainViewer" linked to rainviewer.com.
+const ESRI_CREDIT =
+  'Powered by <a href="https://www.esri.com">Esri</a> | Sources: Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, and the GIS user community';
+const IEM_CREDIT = 'Radar: NOAA NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a>';
+const RAINVIEWER_CREDIT = '<a href="https://www.rainviewer.com/">Weather data by RainViewer</a>';
+
 export function radarHtml(lat: number, lon: number): string {
   const us = lat > 23 && lat < 50.5 && lon > -126 && lon < -65;
   const legend = LEGEND.map(([c, v]) => `<div class="sw" style="background:${c}"><span>${v}</span></div>`).join('');
@@ -38,13 +45,22 @@ background:rgba(11,18,32,.85);color:#e5edf7;font:13px -apple-system,system-ui,sa
 color:#e5edf7;font:10px -apple-system,system-ui,sans-serif}
 #leg .row{display:flex;gap:1px}#leg .sw{flex:1;height:9px;position:relative}
 #leg .sw span{position:absolute;top:10px;left:0;font-size:9px;color:#9fb0c8}
-#leg .lbl{display:flex;justify-content:space-between;margin-top:12px;color:#9fb0c8}</style></head><body><div id="map"></div>
+#leg .lbl{display:flex;justify-content:space-between;margin-top:12px;color:#9fb0c8}
+/* Data attribution (Esri, RainViewer/IEM): always visible at the bottom of the map, never under the legend */
+.leaflet-control-attribution{font:11px -apple-system,system-ui,sans-serif;color:#323232;background:rgba(255,255,255,.65)!important;white-space:normal;max-width:calc(100vw - 16px)}
+.leaflet-control-attribution a{color:#0b4ea2}</style></head><body><div id="map"></div>
 ${us ? `<div id="leg"><div class="row">${legend}</div><div class="lbl"><span>light</span><span>dBZ</span><span>heavy / hail</span></div></div>` : ''}
 <div id="bar"><button id="play">❚❚</button><input id="slider" type="range" min="0" max="0" value="0"/><span id="ts">loading…</span></div>
 <script>
 var US=${us};
 var map=L.map('map',{zoomControl:false,attributionControl:true}).setView([${lat},${lon}],US?8:7);
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{attribution:US?'Esri | NEXRAD via Iowa Env. Mesonet':'Esri | Radar © RainViewer',maxZoom:12,maxNativeZoom:16}).addTo(map);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{attribution:${JSON.stringify(ESRI_CREDIT)},maxZoom:12,maxNativeZoom:16}).addTo(map);
+map.attributionControl.addAttribution(US?${JSON.stringify(IEM_CREDIT)}:${JSON.stringify(RAINVIEWER_CREDIT)});
+// keep the legend above the (possibly wrapped) attribution; open credit links outside the map
+function placeLegend(){var l=document.getElementById('leg');if(l)l.style.bottom=(map.attributionControl.getContainer().offsetHeight+6)+'px';}
+placeLegend();window.addEventListener('resize',placeLegend);
+map.attributionControl.getContainer().addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a');if(!a)return;e.preventDefault();
+  if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({open:a.href}));else window.open(a.href,'_blank','noopener');});
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:12,zIndex:10,pane:'overlayPane'}).addTo(map);
 L.circleMarker([${lat},${lon}],{radius:6,color:'#fff',weight:2,fillColor:'#2563eb',fillOpacity:1}).addTo(map);
 var frames=[],layers={},idx=0,playing=true,OP=US?0.8:0.75;
@@ -98,6 +114,14 @@ document.getElementById('slider').oninput=function(){playing=false;document.getE
 </script></body></html>`;
 }
 
+// Credit links tapped inside the map open in the browser instead of navigating the WebView.
+function openCreditLink(e: { nativeEvent: { data: string } }) {
+  try {
+    const url = JSON.parse(e.nativeEvent.data)?.open;
+    if (typeof url === 'string' && url.startsWith('https://')) Linking.openURL(url).catch(() => {});
+  } catch {}
+}
+
 export default function Radar({ lat, lon, height = 420 }: { lat: number; lon: number; height?: number }) {
   const html = radarHtml(lat, lon);
   if (Platform.OS === 'web') {
@@ -109,7 +133,7 @@ export default function Radar({ lat, lon, height = 420 }: { lat: number; lon: nu
   }
   return (
     <View style={{ height, borderRadius: 14, overflow: 'hidden' }}>
-      <WebView key={`${lat},${lon}`} originWhitelist={['*']} source={{ html }} javaScriptEnabled style={{ flex: 1 }} />
+      <WebView key={`${lat},${lon}`} originWhitelist={['*']} source={{ html }} javaScriptEnabled style={{ flex: 1 }} onMessage={openCreditLink} />
     </View>
   );
 }

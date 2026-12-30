@@ -1,4 +1,4 @@
-// Data sources. Everything here is free and keyless:
+// Data sources. Everything here is free and keyless (Open-Meteo optionally keyed, see openMeteoUrl):
 //  - Open-Meteo: one call returns several independent NWP models (ECMWF, GFS, ICON, GEM)
 //  - NWS (api.weather.gov): official US forecast, used as an extra source when in the US
 //  - MET Norway (api.met.no): Norwegian Met Institute model, global coverage
@@ -53,6 +53,19 @@ const DAILY_VARS = [
 ];
 const HOURLY_VARS = ['temperature_2m', 'precipitation_probability', 'weather_code'];
 
+// Open-Meteo's free hosts are for non-commercial use only. With a commercial plan, set
+// EXPO_PUBLIC_OPEN_METEO_API_KEY at build time: every Open-Meteo call then goes to the matching
+// "customer-" host (customer-api, customer-previous-runs-api, customer-geocoding-api) with &apikey=.
+// Unset = exactly today's free URLs. Note the key ships inside the app bundle (no backend by design).
+const OPEN_METEO_KEY = process.env.EXPO_PUBLIC_OPEN_METEO_API_KEY;
+export function openMeteoUrl(url: string, key: string | undefined = OPEN_METEO_KEY): string {
+  if (!key) return url;
+  const m = url.match(/^https:\/\/([a-z-]+)\.open-meteo\.com(\/.*)$/);
+  if (!m) return url;
+  const host = m[1].startsWith('customer-') ? m[1] : `customer-${m[1]}`;
+  return `https://${host}.open-meteo.com${m[2]}${m[2].includes('?') ? '&' : '?'}apikey=${encodeURIComponent(key)}`;
+}
+
 export async function getJson(url: string, headers?: Record<string, string>) {
   const r = await fetch(url, { headers });
   if (!r.ok) throw new Error(`${r.status} ${url}`);
@@ -83,7 +96,7 @@ export async function fetchOpenMeteo(p: Place, u: Units): Promise<{ sources: Sou
     wind_speed_unit: u.temp === 'F' ? 'mph' : 'kmh',
     precipitation_unit: u.temp === 'F' ? 'inch' : 'mm',
   });
-  const d = await getJson(`https://api.open-meteo.com/v1/forecast?${q}`);
+  const d = await getJson(openMeteoUrl(`https://api.open-meteo.com/v1/forecast?${q}`));
   const sources = MODELS.map((m) => {
     const dv = (k: string) => (d.daily[`${k}_${m.id}`] ?? []) as (number | null)[];
     const hv = (k: string) => (d.hourly[`${k}_${m.id}`] ?? []) as (number | null)[];
@@ -168,7 +181,7 @@ export async function fetchNws(p: Place, u: Units): Promise<SourceForecast | nul
 export async function searchPlaces(name: string): Promise<Place[]> {
   if (name.trim().length < 2) return [];
   const d = await getJson(
-    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=6&language=en`,
+    openMeteoUrl(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=6&language=en`),
   );
   return (d.results ?? []).map((r: any) => ({
     name: r.name,
