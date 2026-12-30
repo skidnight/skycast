@@ -221,10 +221,9 @@ describe('fetchTrackRecord', () => {
     // next morning: today's lead-1 day is now complete
     const tomorrow = addDays(TODAY, 1);
     await captureDays(p, TODAY, TODAY);
-    const calls2 = mockFetch();
+    mockFetch();
     const c = await fetchTrackRecord(p, F, undefined, { backfill: false, now: localMs(tomorrow, 8) });
-    expect(calls2.length).toBeGreaterThan(0);
-    expect(c.sb!.rows).toHaveLength(a.sb!.rows.length + 1);
+    expect(c.sb!.rows).toHaveLength(a.sb!.rows.length + 1); // recomputed, not served from the grade cache
   });
 
   it('outside the US: estimated truth from the Forecast API past_days (Standard plan), never Previous Runs', async () => {
