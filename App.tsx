@@ -9,7 +9,10 @@ import { DEFAULT_PREFS, loadPrefs, loadSaved, placeKey, storePrefs, storeSaved, 
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './src/consensus';
 import { wx } from './src/weatherCodes';
 import Radar from './src/Radar';
-import { calibrationFor, fetchScoreboard, type Scoreboard, type WindowStats } from './src/scoreboard';
+import { calibrationFor, type WindowStats } from './src/scoreboard';
+import { buildingLine, fetchTrackRecord, type TrackRecord } from './src/trackRecord/trackRecord';
+import { logForecastSnapshot } from './src/trackRecord/snapshots';
+import { previousRunsAllowed } from './src/trackRecord/plan';
 import { writeWidgets } from './src/widgetData';
 import { registerBackgroundRefresh } from './src/backgroundRefresh';
 import SourceTable, { HourlyNote, ModelHighsNote } from './src/SourceTable';
@@ -46,7 +49,7 @@ function SkyCast() {
   const [alerts, setAlerts] = useState<NwsAlert[]>([]);
   const [verif, setVerif] = useState<Verification | null>(null);
   const [verifLoading, setVerifLoading] = useState(true);
-  const [sb, setSb] = useState<Scoreboard | null>(null);
+  const [track, setTrack] = useState<TrackRecord | null>(null);
   const [sbLoading, setSbLoading] = useState(false);
   const [sources, setSources] = useState<SourceForecast[]>([]);
   const [loading, setLoading] = useState(true);
@@ -71,7 +74,10 @@ function SkyCast() {
       .catch(() => setVerif(null))
       .finally(() => setVerifLoading(false));
     try {
-      setSources(await fetchAll(place, { temp: unit }));
+      const src = await fetchAll(place, { temp: unit });
+      setSources(src);
+      // track record: save what the models say about tomorrow and day 3 (once per place per day, on-device)
+      logForecastSnapshot(place, unit, src);
     } catch (e: any) {
       setErr(String(e?.message ?? e));
     } finally {
@@ -128,8 +134,11 @@ function SkyCast() {
   }, [query]);
 
   const weights = weightOn ? verif?.weights : undefined;
+  // only this place's track record (a previous place's can still be in state while the new one loads)
+  const tr = track && track.place === place.name && track.unit === unit ? track : null;
+  const sb = tr?.sb ?? null;
   // peak correction learned by the scoreboard for this place (hourly-built highs run cool, lows warm)
-  const cal = sb && sb.place === place.name && sb.unit === unit ? sb.cal : null;
+  const cal = sb ? sb.cal : null;
   const days = useMemo(() => consensusDaily(sources, unit, weights, calibrationFor(cal)), [sources, unit, weights, cal]);
   const day = days[dayIdx];
 
@@ -138,15 +147,15 @@ function SkyCast() {
     if (!ready || verifLoading) return;
     let live = true;
     setSbLoading(true);
-    fetchScoreboard(place, { temp: unit }, weights)
-      .then((x) => live && setSb(x))
-      .catch(() => live && setSb(null))
+    fetchTrackRecord(place, { temp: unit }, weights)
+      .then((x) => live && setTrack(x))
+      .catch(() => live && setTrack(null))
       .finally(() => live && setSbLoading(false));
     return () => {
       live = false;
     };
   }, [ready, verifLoading, place, unit, weights]);
-  const hasScore = !!sb && sb.place === place.name && sb.unit === unit;
+  const hasScore = !!sb;
 
   // Widgets: rewrite their data whenever the app has a fresh forecast. Together with the
   // background task this is the only refresh path (no server, no push).
@@ -239,7 +248,7 @@ function SkyCast() {
           ))}
           {tab === 'sources' && (
             <>
-              <ScoreboardCard sb={sb} loading={sbLoading} open={sbOpen} setOpen={setSbOpen} />
+              <ScoreboardCard tr={tr} loading={sbLoading} open={sbOpen} setOpen={setSbOpen} />
               <SourcesView days={days} unit={unit} />
               <VerificationCard v={verif} loading={verifLoading} unit={unit} on={weightOn} setOn={setWeightOn} />
             </>
@@ -256,7 +265,7 @@ function VerificationCard({ v, loading, unit, on, setOn }: { v: Verification | n
   return (
     <View style={s.card}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <Text style={[s.h2, { flex: 1 }]}>Model accuracy (last 7 days)</Text>
+        <Text style={[s.h2, { flex: 1 }]}>Model accuracy (last {v?.days ?? 7} days)</Text>
         {v && (
           <Pressable onPress={() => setOn(!on)} style={[s.pill, on && { backgroundColor: C.accent, borderColor: C.accent }]}>
             <Text style={[s.small, { color: '#fff', fontWeight: '600' }]}>{on ? 'Weighting on' : 'Weighting off'}</Text>
@@ -264,7 +273,13 @@ function VerificationCard({ v, loading, unit, on, setOn }: { v: Verification | n
         )}
       </View>
       {loading && !v && <ActivityIndicator color="#fff" />}
-      {!loading && !v && <Text style={s.dim}>Not enough recent data to score the models here.</Text>}
+      {!loading && !v && (
+        <Text style={s.dim}>
+          {previousRunsAllowed()
+            ? 'Not enough recent data to score the models here.'
+            : 'Not enough forecasts saved on this device to score the models here yet (needs about 3 days of checking the weather here). Until then all sources count equally.'}
+        </Text>
+      )}
       {v && (
         <>
           <Text style={[s.dim, { marginBottom: 6 }]}>
@@ -290,12 +305,15 @@ function VerificationCard({ v, loading, unit, on, setOn }: { v: Verification | n
 
 const PCOL = { hit: CONF.high, miss: CONF.low, fa: CONF.medium, dry: '#334155' };
 
-function ScoreboardCard({ sb, loading, open, setOpen }: { sb: Scoreboard | null; loading: boolean; open: boolean; setOpen: (b: boolean) => void }) {
+function ScoreboardCard({ tr, loading, open, setOpen }: { tr: TrackRecord | null; loading: boolean; open: boolean; setOpen: (b: boolean) => void }) {
   const [win, setWin] = useState<10 | 30>(10);
+  const sb = tr?.sb ?? null;
+  const building = !!tr && !sb && tr.basis === 'device' ? tr.progress : null;
   if (!open) {
     return (
       <Pressable onPress={() => setOpen(true)} accessibilityRole="button" style={[s.card, { flexDirection: 'row', alignItems: 'center' }]}>
         <Text style={[s.h2, { flex: 1, marginBottom: 0 }]}>Our track record here</Text>
+        {building && <Text style={[s.small, { color: C.dim, marginRight: 8 }]}>Building · {building.graded}/{building.need} days</Text>}
         <Text style={[s.small, { color: '#a5c8ff' }]}>Details ›</Text>
       </Pressable>
     );
@@ -304,7 +322,24 @@ function ScoreboardCard({ sb, loading, open, setOpen }: { sb: Scoreboard | null;
     return (
       <View style={s.card}>
         <Text style={s.h2}>Our track record here</Text>
-        {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.dim}>Not enough past data to grade the forecast here yet.</Text>}
+        {loading ? (
+          <ActivityIndicator color="#fff" />
+        ) : building ? (
+          <>
+            <Text style={[s.text, { fontWeight: '700' }]}>{buildingLine(building)}</Text>
+            <View style={{ height: 8, backgroundColor: C.line, borderRadius: 4, marginVertical: 8 }}>
+              <View style={{ width: `${Math.min(100, (building.graded / building.need) * 100)}%`, height: '100%', backgroundColor: C.accent, borderRadius: 4 }} />
+            </View>
+            <Text style={[s.dim, { lineHeight: 18 }]}>
+              Each time you check the weather here, SkyCast saves its forecast for tomorrow and 3 days out on this device. Once a day is over
+              it's graded against what actually happened. Grades show up after {building.need} graded days; days nobody checked are skipped.
+              {building.pending > 0 ? ` ${building.pending} saved forecast${building.pending === 1 ? ' is' : 's are'} waiting for ${building.pending === 1 ? 'its day' : 'their days'}.` : ''}
+              {building.checked ? '' : " Couldn't reach the observation feed just now, so the count may be behind."}
+            </Text>
+          </>
+        ) : (
+          <Text style={s.dim}>Not enough past data to grade the forecast here yet.</Text>
+        )}
       </View>
     );
   }
@@ -353,7 +388,9 @@ function ScoreboardCard({ sb, loading, open, setOpen }: { sb: Scoreboard | null;
       </View>
       <Text style={[s.text, { fontWeight: '700', marginTop: 4 }]}>{headline}</Text>
       <Text style={[s.dim, { marginTop: 4, marginBottom: 6 }]}>
-        Grades the blended forecast SkyCast showed (rebuilt from each model's run 1 and 3 days ahead) against {sb.truth}.
+        {tr?.basis === 'device'
+          ? `Grades the blended forecast SkyCast saved on this device 1 and 3 days ahead (from each model's forecast at the time) against ${sb.truth}, over ${sb.rows.length} graded day${sb.rows.length === 1 ? '' : 's'}${tr.progress.since ? ` since ${new Date(tr.progress.since + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}.`
+          : `Grades the blended forecast SkyCast showed (rebuilt from each model's run 1 and 3 days ahead) against ${sb.truth}.`}
         {Math.abs(bias) >= 1 ? ` Our highs have run about ${Math.abs(bias).toFixed(1)}${u} ${bias < 0 ? 'cool' : 'warm'}.` : ''}
       </Text>
       {sb.cal && (

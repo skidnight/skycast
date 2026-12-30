@@ -116,21 +116,32 @@ Device Management > trust the developer, and Developer Mode must be on.
 Some of the free tiers the app uses don't allow a paid product. Sort these out
 before charging money (subscription, paid app or ads):
 
-- Open-Meteo: the free API is non-commercial only. Buy a commercial plan that
-  includes the Previous Model Runs API, because the accuracy scorecard, peak
-  correction and model weighting all depend on it. On Open-Meteo's pricing page
-  (checked Dec 29, 2026), Previous Model Runs isn't in "API Standard". It needs
-  "API Professional" or higher (Ethan's estimate ~$99/mo; confirm at checkout).
-  Then build with `EXPO_PUBLIC_OPEN_METEO_API_KEY=<key>` (an EAS environment
-  variable for app builds; the shell or `.env.local` for the web build). With
-  the key set, every Open-Meteo call (forecast, Previous Runs, geocoding) goes
-  to `customer-api` / `customer-previous-runs-api` / `customer-geocoding-api`
-  `.open-meteo.com` with `&apikey=`. Without it, the app uses the free hosts. The
-  key ships inside the app bundle (no backend by design), so watch usage in the
-  Open-Meteo dashboard and rotate the key if it's abused. Requests with more than 10
-  variables or more than 2 weeks of data count as several calls, so the
-  scorecard's 31-day request costs more than one call. CC BY 4.0 attribution
-  is still required (done).
+- Open-Meteo: the free API is non-commercial only. "API Standard" (~$29/mo,
+  1M calls/month) is enough now: the track record, peak correction and model
+  weighting are built on the device from saved forecast snapshots
+  (`src/trackRecord/`), so the Previous Model Runs API (not in Standard; needs
+  "API Professional", ~$99/mo, checked Dec 29, 2026) is optional. Build with
+  `EXPO_PUBLIC_OPEN_METEO_API_KEY=<key>` (an EAS environment variable for app
+  builds; the shell or `.env.local` for the web build). With the key set, every
+  Open-Meteo call goes to `customer-api` / `customer-geocoding-api` (and
+  `customer-previous-runs-api` if enabled) `.open-meteo.com` with `&apikey=`,
+  and the Previous Runs backfill is off unless
+  `EXPO_PUBLIC_OPEN_METEO_PREVIOUS_RUNS=1` (only set that on Professional or
+  higher). Without a key, the app uses the free hosts and the backfill.
+  Trade-off on Standard: each install's track record starts empty and fills in
+  one day at a time (grades after 7 graded days, model weighting after ~3 days
+  of saved forecasts; peak correction starts with the grades).
+  The key ships inside the app bundle (no backend by design), so watch usage in
+  the Open-Meteo dashboard and rotate the key if it's abused. CC BY 4.0
+  attribution is still required (done).
+- Open-Meteo call budget: calls are counted as variables x models / 10, times
+  days / 14 when longer than 2 weeks (pricing-page calculator). The forecast
+  fetch is 9 variables x 4 models = 3.6 calls; the estimated-truth request
+  outside the US is 1-3 calls per place per 6 h. The background refresh asks
+  for hourly runs, so one Android device refreshing hourly is ~86 calls/day
+  (~2,600/month): Standard's 1M/month covers only a few hundred such devices.
+  Before launch, lengthen the background interval and/or trim forecast
+  variables, or budget for Professional (5M/month).
 - RainViewer (radar outside the US): the free API is for personal and
   educational use only. Get commercial terms from RainViewer before launch, or
   switch or drop non-US radar. Their "Weather data by RainViewer" credit is on
@@ -165,7 +176,8 @@ before charging money (subscription, paid app or ads):
 ## Rough cost to run
 
 Apple Developer Program $99/yr (Ethan's personal account), Google Play $25 once,
-Open-Meteo API Professional (~$99/mo, needed for Previous Runs), RainViewer
+Open-Meteo API Standard (~$29/mo, 1M calls; Professional ~$99/mo only for the
+optional Previous Runs backfill or more calls), RainViewer
 commercial terms (quote), Esri basemap (ArcGIS Location Platform has a free
 monthly allowance, then pay as you go), RevenueCat (check current pricing). All
 prices in USD.

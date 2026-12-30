@@ -6,6 +6,7 @@ import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 import { checkAlertsInBackground } from './alerts/background';
+import { logForecastSnapshot } from './trackRecord/snapshots';
 import { refreshWidgetsInBackground } from './widgetData';
 
 export const REFRESH_TASK = 'skycast-refresh';
@@ -21,6 +22,9 @@ if (Platform.OS !== 'web') {
     } catch {
       ok = false;
     }
+    // Track record: a background fetch counts as that day's forecast snapshot too (deduped per day,
+    // never throws). This is what fills in days the app isn't opened, when the OS lets the task run.
+    if (fresh) await logForecastSnapshot(fresh.ctx.place, fresh.ctx.unit, fresh.sources);
     // Local alert notifications (NWS severe alerts, forecast changes). Reuses the widget fetch;
     // never allowed to fail the task or the widget refresh.
     try {
