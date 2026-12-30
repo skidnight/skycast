@@ -8,7 +8,6 @@ import { loadWidgetContext, type BackgroundForecast, type WidgetContext } from '
 import { changeNotification, diffForecast, mergeBaseline, RATE_LIMIT_MS } from './forecastChange';
 import { alertPlaceKey, fetchNwsAlerts, isSevere, type NwsAlert } from './nws';
 import { CHANNELS, getNotificationPermission, postNow } from './notify';
-import { canSendForecastChangeAlerts } from './proGate';
 import { alreadyNotified, pruneNotified, withNotified } from './dedupe';
 import { loadAlertSettings, loadBaseline, loadNotified, loadRate, saveBaseline, saveNotified, saveRate } from './store';
 
@@ -51,7 +50,6 @@ export async function checkSevereAlerts(place: Place, now = Date.now()): Promise
 }
 
 export async function checkForecastChange(ctx: WidgetContext, sources: SourceForecast[], now = Date.now()): Promise<boolean> {
-  if (!(await canSendForecastChangeAlerts())) return false;
   // same consensus the app and widget show (accuracy weights + peak correction)
   const days = consensusDaily(sources, ctx.unit, ctx.weights ?? undefined, calibrationFor(ctx.cal));
   if (days.length < 2) return false;

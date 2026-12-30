@@ -1,13 +1,13 @@
 // Alert settings: severe-weather and forecast-change notification toggles, opened from the bell
 // in the header. Native only (the web version has no notifications, so the button renders null).
 // Notification permission is requested only when a toggle is switched on, never at launch.
+// Every alert is free for everyone: there's no paywall or subscription.
 import * as BackgroundTask from 'expo-background-task';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Place } from '../sources';
 import { getNotificationPermission, notificationsSupported, requestNotificationPermission, type PermState } from './notify';
-import { canSendForecastChangeAlerts } from './proGate';
 import { DEFAULT_ALERT_SETTINGS, loadAlertSettings, saveAlertSettings, type AlertSettings } from './store';
 
 const C = { bg: '#0b1220', card: '#131c2e', line: '#22304a', text: '#e5edf7', dim: '#8ea0bb', accent: '#3b82f6' };
@@ -33,22 +33,19 @@ export function AlertSettingsButton({ place, style, textStyle }: { place: Place;
 function AlertSettingsSheet({ place, onClose }: { place: Place; onClose: () => void }) {
   const [settings, setSettings] = useState<AlertSettings | null>(null);
   const [perm, setPerm] = useState<PermState>('undetermined');
-  const [pro, setPro] = useState(true);
   const [bgOk, setBgOk] = useState(true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     (async () => {
-      const [s, p, isPro, bg] = await Promise.all([
+      const [s, p, bg] = await Promise.all([
         loadAlertSettings(),
         getNotificationPermission(),
-        canSendForecastChangeAlerts().catch(() => false),
         BackgroundTask.getStatusAsync().catch(() => BackgroundTask.BackgroundTaskStatus.Restricted),
       ]);
       // permission revoked in system settings: show the toggles as off
       setSettings(p === 'granted' ? s : DEFAULT_ALERT_SETTINGS);
       setPerm(p);
-      setPro(isPro);
       setBgOk(bg === BackgroundTask.BackgroundTaskStatus.Available);
     })();
   }, []);
@@ -93,7 +90,6 @@ function AlertSettingsSheet({ place, onClose }: { place: Place; onClose: () => v
             <View style={st.card}>
               <Row
                 title="Severe weather alerts"
-                badge="FREE"
                 body="New National Weather Service warnings rated Severe or Extreme, such as tornado, severe thunderstorm or flash flood warnings. US only."
                 value={settings.severe}
                 disabled={busy}
@@ -102,13 +98,11 @@ function AlertSettingsSheet({ place, onClose }: { place: Place; onClose: () => v
               <View style={st.sep} />
               <Row
                 title="Forecast change alerts"
-                badge="PRO"
                 body="When today's or tomorrow's forecast shifts a lot since you last looked: precip chance by 30+ points, the high or low by 5°F (3°C) or more, or the models' confidence changes. At most one every 6 hours."
-                value={settings.forecastChange && pro}
-                disabled={busy || !pro}
+                value={settings.forecastChange}
+                disabled={busy}
                 onChange={(v) => toggle('forecastChange', v)}
               />
-              {!pro && <Text style={[st.dim, { marginTop: 6 }]}>Included with SkyCast Pro.</Text>}
             </View>
 
             {perm === 'denied' && (
@@ -148,14 +142,11 @@ function AlertSettingsSheet({ place, onClose }: { place: Place; onClose: () => v
   );
 }
 
-function Row({ title, badge, body, value, disabled, onChange }: { title: string; badge: string; body: string; value: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
+function Row({ title, body, value, disabled, onChange }: { title: string; body: string; value: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View style={{ flex: 1 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text style={st.rowTitle}>{title}</Text>
-          <Text style={[st.badge, badge === 'PRO' && { color: '#facc15', borderColor: '#facc15' }]}>{badge}</Text>
-        </View>
+        <Text style={st.rowTitle}>{title}</Text>
         <Text style={[st.dim, { marginTop: 4 }]}>{body}</Text>
       </View>
       <Switch value={value} onValueChange={onChange} disabled={disabled} accessibilityLabel={title} trackColor={{ true: C.accent }} />
@@ -173,7 +164,6 @@ const st = StyleSheet.create({
   warn: { borderLeftWidth: 4, borderLeftColor: '#eab308' },
   sep: { height: 1, backgroundColor: C.line, marginVertical: 12 },
   rowTitle: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  badge: { color: '#22c55e', borderColor: '#22c55e', borderWidth: 1, borderRadius: 6, paddingHorizontal: 5, fontSize: 10, fontWeight: '800', overflow: 'hidden' },
   text: { color: C.text, fontSize: 14, lineHeight: 20 },
   dim: { color: C.dim, fontSize: 13, lineHeight: 18 },
   label: { color: '#fff', fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
