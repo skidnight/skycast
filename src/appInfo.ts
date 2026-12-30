@@ -15,6 +15,19 @@ export const PRIVACY_POLICY_URL = 'https://privacy.vectorforgehq.app/skycast';
 // userAgent.ts because every native API request also sends it in its User-Agent.
 export const SUPPORT_EMAIL = CONTACT_EMAIL;
 
+// Optional tip jar. SkyCast is free: no subscription, no ads, no perks for tipping (Open-Meteo's terms
+// allow voluntary donations on the free API). One page serves the app, the website and
+// .github/FUNDING.yml. null = not set up yet, so the About screen hides the row.
+export const TIP_JAR_URL: string | null = null; // planned: 'https://buymeacoffee.com/vectorforgehq'
+// Where the in-app link may show. iOS stays off: outside the US storefront Apple only allows tips to the
+// developer through In-App Purchase (App Review Guidelines 3.1.1 / 3.1.1(a)), so iOS needs consumable IAP
+// tip products (or a US-storefront-only link) once VectorForge's own Apple developer account exists.
+// Android: Google's Payments FAQ treats a tip that unlocks nothing as a peer-to-peer payment.
+const TIP_JAR_PLATFORMS = ['web', 'android'];
+export function tipJarUrl(os: string): string | null {
+  return TIP_JAR_URL && TIP_JAR_PLATFORMS.includes(os) ? TIP_JAR_URL : null;
+}
+
 export type Credit = {
   name: string;
   line: string; // the credit/attribution line as the provider asks for it

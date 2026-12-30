@@ -194,8 +194,8 @@ condition, rain chance and the confidence dot.
 ## Out of scope for v1.2 (from the same brainstorm)
 
 Next-hour rain alerts (radar + models agree), Plan mode (event/route go/no-go),
-personal thresholds, "why do models disagree" AI explainer, Pro tier (model
-maps, forecast replay, CSV export).
+personal thresholds, "why do models disagree" AI explainer, model maps,
+forecast replay, CSV export (all free: no Pro tier, the app has a tip jar instead).
 
 ## Open questions for Ethan
 - Server: decided Dec 18, none. Refresh only on app load / background refresh

@@ -2,7 +2,7 @@
 // with links for every third-party service SkyCast calls. Opened from the footer on the main screen.
 import { Linking, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { activeCredits, APP_BUILD, APP_NAME, APP_VERSION, PRIVACY_POLICY_URL, PUBLISHER, PUBLISHER_URL, SUPPORT_EMAIL } from './appInfo';
+import { activeCredits, APP_BUILD, APP_NAME, APP_VERSION, PRIVACY_POLICY_URL, PUBLISHER, PUBLISHER_URL, SUPPORT_EMAIL, tipJarUrl } from './appInfo';
 import { C, t } from './theme';
 
 const open = (url: string) => Linking.openURL(url).catch(() => {});
@@ -16,6 +16,7 @@ function Link({ url, children }: { url: string; children: string }) {
 }
 
 export default function AboutScreen({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const tipUrl = tipJarUrl(Platform.OS);
   return (
     <Modal visible={visible} animationType="slide" presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : undefined} onRequestClose={onClose}>
       <SafeAreaProvider>
@@ -39,12 +40,18 @@ export default function AboutScreen({ visible, onClose }: { visible: boolean; on
                 <Text style={[t.text, { flex: 1 }]}>Privacy policy</Text>
                 <Link url={PRIVACY_POLICY_URL}>{PRIVACY_POLICY_URL.replace('https://', '')}</Link>
               </View>
+              {tipUrl && (
+                <View style={t.srcRow}>
+                  <Text style={[t.text, { flex: 1 }]}>Tip jar</Text>
+                  <Link url={tipUrl}>Buy me a coffee</Link>
+                </View>
+              )}
               <View style={[t.srcRow, { borderBottomWidth: 0 }]}>
                 <Text style={[t.text, { flex: 1 }]}>Support</Text>
                 <Link url={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`${APP_NAME} ${APP_VERSION}`)}`}>{SUPPORT_EMAIL}</Link>
               </View>
               <Text style={[t.small, { color: C.dim, marginTop: 6, lineHeight: 17 }]}>
-                No account, no tracking, no server of our own: forecasts are fetched straight from the providers below and your location
+                Free, with no ads, no subscription, no account, no tracking and no server of our own: forecasts are fetched straight from the providers below and your location
                 and saved places stay on this device.
               </Text>
             </View>

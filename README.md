@@ -143,6 +143,10 @@ v1.2, "the honest forecast" (details in [docs/ROADMAP-v1.2.md](docs/ROADMAP-v1.2
 
 Suggestions and pull requests are welcome.
 
+## Support
+
+SkyCast is free, with no ads and no subscription. If it's useful to you, you can leave a tip at [buymeacoffee.com/vectorforgehq](https://buymeacoffee.com/vectorforgehq). Tips don't unlock anything. The app shows the same link on its About screen (web and Android; iOS waits for In-App Purchase tips, see DISTRIBUTION.md).
+
 ## License
 
 SkyCast is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You're free to use, modify and share it for personal, educational, research and other **non-commercial** purposes. Commercial use is not permitted without separate permission from the author.

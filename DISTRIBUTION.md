@@ -77,11 +77,17 @@ Device Management > trust the developer, and Developer Mode must be on.
       forecast screens; `src/AboutScreen.tsx`, credits in `src/appInfo.ts`),
       "Weather data by Open-Meteo.com" next to the forecast, and on-map Esri /
       RainViewer / IEM credits on the radar. Re-check whenever a source changes.
-- [ ] Subscriptions via RevenueCat (not built yet): the RevenueCat SDK needs a
-      dev build; set up an App Store Connect subscription group and the Play
-      subscription, sign the Paid Apps agreement (banking + tax), add Restore
-      Purchases, and link the terms of use (EULA) and privacy policy in the
-      paywall and the listing.
+- [ ] Tip jar instead of a paywall (decided Dec 30, 2026): the app is free,
+      with no ads, no subscription and no perks for tipping. The tip page
+      (planned: buymeacoffee.com/vectorforgehq, in VectorForge LLC's name) goes
+      in `TIP_JAR_URL` in `src/appInfo.ts` (the About screen hides the row
+      while it's null) and in `.github/FUNDING.yml` (GitHub only reads that
+      from the default branch). The link shows on web and Android. iOS hides
+      it, because outside the US storefront Apple only allows tips to the
+      developer through In-App Purchase (guidelines 3.1.1 / 3.1.1(a)). Once
+      VectorForge's Apple developer account exists, add consumable IAP tip
+      products (Apple keeps 15% under the Small Business Program; needs the
+      Paid Apps agreement, banking and tax) or a US-storefront-only link.
 - [ ] Screenshots: iPhone 6.9" set, plus an iPad 13" set because app.json has
       `supportsTablet: true` (or turn that off). Play: phone screenshots,
       512x512 icon, 1024x500 feature graphic.
@@ -113,10 +119,16 @@ Device Management > trust the developer, and Developer Mode must be on.
 
 ## Before commercial launch: data licensing
 
-Some of the free tiers the app uses don't allow a paid product. Sort these out
-before charging money (subscription, paid app or ads):
+SkyCast is free with an optional tip jar (no subscription, paid app or ads), so
+the free tiers below mostly still apply. Re-check them if that ever changes.
 
-- Open-Meteo: the free API is non-commercial only. "API Standard" (~$29/mo,
+- Open-Meteo: the free API is non-commercial only, but its terms allow
+  voluntary donations, including a tip jar, so the tip-jar model can stay on
+  the free hosts within the fair-use limit (under ~10k calls/day; limits apply
+  per IP and per app, and they can block an app without notice). Native
+  requests identify SkyCast with a contact email in the User-Agent, and the app
+  falls back to NWS / MET Norway with a cooldown if Open-Meteo refuses
+  (`src/openMeteoGate.ts`). If we outgrow the free tier, "API Standard" (~$29/mo,
   1M calls/month) is enough now: the track record, peak correction and model
   weighting are built on the device from saved forecast snapshots
   (`src/trackRecord/`), so the Previous Model Runs API (not in Standard; needs
@@ -152,9 +164,10 @@ before charging money (subscription, paid app or ads):
   providers. "Powered by Esri" and the basemap data providers are shown on the
   map, as Esri requires.
 - MET Norway: CC BY 4.0 / NLOD, and commercial use is allowed. But its terms require an
-  identifying User-Agent (app name + contact) and ask high-traffic mobile apps
-  to go through a caching proxy. Set the User-Agent on native requests before
-  launch, and revisit (or drop the source) if traffic grows.
+  identifying User-Agent (app name + contact; native requests now send it) and
+  ask high-traffic mobile apps to go through a caching proxy. They also don't
+  want requests from apps running in the background, so the background refresh
+  never calls MET Norway. Revisit (or drop the source) if traffic grows.
 - NWS (api.weather.gov) and the Iowa Environmental Mesonet: public domain and
   free, with no SLA. Don't imply NWS endorsement (the About screen says it isn't endorsed). NWS
   also asks clients to send a User-Agent with contact info.
@@ -170,14 +183,13 @@ before charging money (subscription, paid app or ads):
   with `npx wrangler pages project list` on Dec 29, 2026: `--project-name
   skycast` and `name = "skycast"` in wrangler.toml are correct. Don't rename
   them to `skycast-3ay`; that's only the subdomain.
-- If the website is part of the paid product, build it with the Open-Meteo key
-  too.
 
 ## Rough cost to run
 
 Apple Developer Program $99/yr (Ethan's personal account), Google Play $25 once,
-Open-Meteo API Standard (~$29/mo, 1M calls; Professional ~$99/mo only for the
-optional Previous Runs backfill or more calls), RainViewer
+Open-Meteo free (API Standard ~$29/mo, 1M calls, only if we outgrow the free
+tier; Professional ~$99/mo for the optional Previous Runs backfill or more
+calls), Buy Me a Coffee (5% of tips plus Stripe fees), RainViewer
 commercial terms (quote), Esri basemap (ArcGIS Location Platform has a free
-monthly allowance, then pay as you go), RevenueCat (check current pricing). All
+monthly allowance, then pay as you go). All
 prices in USD.
