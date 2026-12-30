@@ -87,7 +87,27 @@ Device Management > trust the developer, and Developer Mode must be on.
       512x512 icon, 1024x500 feature graphic.
 - [ ] Icons, splash, age rating questionnaire, export compliance
       (`ITSAppUsesNonExemptEncryption: false` is already set)
-- [ ] Review the location permission text in app.json
+- [ ] Review the location permission text in app.json (`locationWhenInUsePermission`)
+- [x] Permissions trimmed to what the app uses (checked with a throwaway prebuild
+      plus Gradle's merged release manifest). Location is foreground only: the app
+      asks once via `requestForegroundPermissionsAsync`; widgets never request
+      location (they show the place the app last wrote), and the background task
+      reuses those saved coordinates.
+      - iOS Info.plist: only `NSLocationWhenInUseUsageDescription`. No Always/
+        background location, no `NSMotionUsageDescription` (expo-location's
+        motion code is compiled out via `motionUsagePermission: false`), no
+        temporary full-accuracy purpose string, no `aps-environment` or
+        `remote-notification` (local notifications only). Background modes:
+        `fetch`, `processing` (expo-background-task). `NSSupportsLiveActivities`
+        is always set by expo-widgets; it isn't a permission.
+      - Android merged manifest: ACCESS_COARSE/FINE_LOCATION, INTERNET,
+        POST_NOTIFICATIONS, VIBRATE, plus RECEIVE_BOOT_COMPLETED, WAKE_LOCK,
+        ACCESS_NETWORK_STATE, FOREGROUND_SERVICE from WorkManager (background
+        refresh). `android.blockedPermissions` removes background location,
+        activity recognition, location foreground service, overlay, storage,
+        FCM push receive, install referrer, and ShortcutBadger's launcher-badge
+        permissions (SkyCast never sets a badge). Adding badges, push or another
+        location mode later means unblocking the matching entries.
 - [ ] OTA updates: `npx eas-cli@latest update` for JS-only fixes between store
       releases
 
