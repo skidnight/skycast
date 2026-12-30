@@ -3,6 +3,9 @@
 //
 // Retries only what a retry can fix: timeouts, network errors, 5xx and 429. A 4xx (e.g. NWS "out of
 // bounds" outside the US, or an unknown station) fails straight away.
+//
+// Every native request carries SkyCast's identifying User-Agent (userAgent.ts); browsers send their own.
+import { withUserAgent } from './userAgent';
 
 export class HttpError extends Error {
   status: number;
@@ -49,6 +52,9 @@ export function withTimeout<T>(p: Promise<T>, ms: number, what = 'request', onTi
       onTimeout?.();
       rej(new TimeoutError(what, ms));
     }, ms);
+    // Node only (RN/web timers are plain numbers): a pending timeout alone shouldn't keep a script or test
+    // worker alive; the request it guards does that while it's still running
+    (t as { unref?: () => void } | undefined)?.unref?.();
   });
   return Promise.race([p, timer]).finally(() => clearTimeout(t));
 }
@@ -66,7 +72,8 @@ async function once(url: string, headers: Record<string, string> | undefined, ms
 }
 
 export async function fetchJson(url: string, opts: FetchJsonOpts = {}): Promise<any> {
-  const { headers, timeoutMs = 8000, retries = 1, backoffMs = 600, deadline } = opts;
+  const { timeoutMs = 8000, retries = 1, backoffMs = 600, deadline } = opts;
+  const headers = withUserAgent(opts.headers);
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((u, init) => fetch(u, init)); // global looked up per call
   const sleep = opts.sleep ?? realSleep;
   let last: unknown = new TimeoutError(url, 0);

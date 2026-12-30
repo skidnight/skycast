@@ -2,7 +2,11 @@
 // Free and keyless, US only: outside the US the API answers 400 "out of bounds", and on any
 // error we return [] so callers simply show nothing. No React Native imports here so the
 // parser can be exercised from Node (npx tsx).
-import { getJson, NWS_H, type Place } from '../sources';
+import { fetchJson } from '../http';
+import type { Place } from '../sources';
+
+// Same as sources.NWS_H, kept local so this file stays free of the AsyncStorage-backed modules sources.ts pulls in.
+const NWS_H = { Accept: 'application/geo+json' };
 
 export type Severity = 'Extreme' | 'Severe' | 'Moderate' | 'Minor' | 'Unknown';
 
@@ -90,24 +94,12 @@ export function parseNwsAlerts(d: any, placeKey: string, now = Date.now()): NwsA
   return out.sort((x, y) => (SEVERITY_RANK[x.severity] ?? 9) - (SEVERITY_RANK[y.severity] ?? 9) || start(x) - start(y));
 }
 
-// Abort slow requests so the background task stays quick.
-async function getJsonWithTimeout(url: string, headers: Record<string, string>, ms: number) {
-  if (typeof AbortController === 'undefined') return getJson(url, headers);
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), ms);
-  try {
-    const r = await fetch(url, { headers, signal: ctl.signal });
-    if (!r.ok) throw new Error(`${r.status} ${url}`);
-    return await r.json();
-  } finally {
-    clearTimeout(t);
-  }
-}
-
 export async function fetchNwsAlerts(p: Place, opts: { timeoutMs?: number } = {}): Promise<NwsAlert[]> {
   try {
     const url = `https://api.weather.gov/alerts/active?status=actual&point=${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
-    const d = await getJsonWithTimeout(url, NWS_H, opts.timeoutMs ?? 15000);
+    // one attempt, aborted after the timeout so the background task stays quick; native requests carry
+    // SkyCast's identifying User-Agent (http.ts)
+    const d = await fetchJson(url, { headers: NWS_H, timeoutMs: opts.timeoutMs ?? 15000, retries: 0 });
     return parseNwsAlerts(d, alertPlaceKey(p));
   } catch {
     return []; // outside the US (400 out of bounds), offline, or NWS down: show nothing

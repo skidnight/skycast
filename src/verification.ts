@@ -9,7 +9,7 @@
 // Truth: in the US, hourly observations from the nearest NWS station. Elsewhere we fall
 // back to the models' own analyses (hour-0 values) averaged together, which is a weaker
 // reference and is labelled as such in the UI.
-import { getJson, MODELS, nwsPoint, openMeteoUrl, type Place, type Units } from './sources';
+import { getJson, MODELS, nwsPoint, NWS_H, openMeteoUrl, type Place, type Units } from './sources';
 import { previousRunsAllowed } from './trackRecord/plan';
 import { loadTrackFor } from './trackRecord/snapshots';
 import { fetchRecentAnalysis, snapshotsAsVerificationRuns } from './trackRecord/trackRecord';
@@ -29,13 +29,13 @@ const hourKey = (iso: string) => iso.slice(0, 13); // "YYYY-MM-DDTHH" (UTC)
 async function stationObs(p: Place, u: Units): Promise<{ label: string; byHour: Map<string, number> } | null> {
   try {
     const pt = await nwsPoint(p);
-    const st = await getJson(pt.properties.observationStations, { Accept: 'application/geo+json' });
+    const st = await getJson(pt.properties.observationStations, NWS_H);
     const station = st.features?.[0]?.properties;
     if (!station) return null;
     const start = new Date(Date.now() - DAYS * 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
     const obs = await getJson(
       `https://api.weather.gov/stations/${station.stationIdentifier}/observations?start=${start}&limit=500`,
-      { Accept: 'application/geo+json' },
+      NWS_H,
     );
     // several obs per hour; keep the one closest to the top of the hour
     const best = new Map<string, { off: number; t: number }>();

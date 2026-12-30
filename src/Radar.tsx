@@ -3,6 +3,7 @@
 import { Linking, Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { createElement } from 'react';
+import { USER_AGENT } from './userAgent';
 
 // US (CONUS): NEXRAD composite reflectivity from Iowa Environmental Mesonet, 5-min frames for the past hour,
 // zoom up to 10. Elsewhere: RainViewer (free tier = one blue color scheme, zoom 7). Both are free and keyless.
@@ -131,9 +132,19 @@ export default function Radar({ lat, lon, height = 420 }: { lat: number; lon: nu
       </View>
     );
   }
+  // The map's own requests (IEM radar tiles + frame metadata, RainViewer, Esri) carry SkyCast's identifying
+  // User-Agent too: appended to the WebView's default UA, which can't be set per fetch from inside the page.
   return (
     <View style={{ height, borderRadius: 14, overflow: 'hidden' }}>
-      <WebView key={`${lat},${lon}`} originWhitelist={['*']} source={{ html }} javaScriptEnabled style={{ flex: 1 }} onMessage={openCreditLink} />
+      <WebView
+        key={`${lat},${lon}`}
+        originWhitelist={['*']}
+        source={{ html }}
+        javaScriptEnabled
+        applicationNameForUserAgent={USER_AGENT}
+        style={{ flex: 1 }}
+        onMessage={openCreditLink}
+      />
     </View>
   );
 }

@@ -1,4 +1,5 @@
 import { fetchJson, HttpError, isRetryable, TimeoutError, withTimeout } from '../http';
+import { USER_AGENT } from '../userAgent';
 
 type R = { ok: boolean; status: number; json: () => Promise<any> };
 const ok = (body: any): R => ({ ok: true, status: 200, json: async () => body });
@@ -9,11 +10,11 @@ const noSleep = jest.fn(async (_ms: number) => {});
 beforeEach(() => noSleep.mockClear());
 
 describe('fetchJson', () => {
-  it('returns the JSON body and passes headers through', async () => {
+  it('returns the JSON body and passes headers through (plus the identifying User-Agent on native)', async () => {
     const f = jest.fn(async (_u: string, _i?: any) => ok({ a: 1 }));
     await expect(fetchJson('https://x/a', { headers: { Accept: 'application/geo+json' }, fetchImpl: f })).resolves.toEqual({ a: 1 });
     expect(f).toHaveBeenCalledTimes(1);
-    expect(f.mock.calls[0][1].headers).toEqual({ Accept: 'application/geo+json' });
+    expect(f.mock.calls[0][1].headers).toEqual({ Accept: 'application/geo+json', 'User-Agent': USER_AGENT });
   });
 
   it('times out a request that never answers, retries once, then gives up with TimeoutError', async () => {

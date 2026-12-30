@@ -6,6 +6,8 @@
 // Optional keyed sources, enabled only when the key is set at build time:
 //  - Pirate Weather: EXPO_PUBLIC_PIRATE_WEATHER_KEY
 //  - Tomorrow.io:    EXPO_PUBLIC_TOMORROW_KEY
+// Every native request sends SkyCast's identifying User-Agent (userAgent.ts, added in http.ts).
+import { fetchJson } from './http';
 
 export type Units = { temp: 'F' | 'C' };
 
@@ -67,10 +69,10 @@ export function openMeteoUrl(url: string, key: string | undefined = OPEN_METEO_K
   return `https://${host}.open-meteo.com${m[2]}${m[2].includes('?') ? '&' : '?'}apikey=${encodeURIComponent(key)}`;
 }
 
-export async function getJson(url: string, headers?: Record<string, string>) {
-  const r = await fetch(url, { headers });
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
-  return r.json();
+// Plain GET + JSON: the shared User-Agent on native (http.ts), and a timeout so one stalled provider can't
+// hold up the whole forecast. No retry. Throws HttpError on a non-2xx.
+export function getJson(url: string, headers?: Record<string, string>): Promise<any> {
+  return fetchJson(url, { headers, timeoutMs: 20000, retries: 0 });
 }
 
 // --- unit helpers (keyless sources mostly return metric) ---
@@ -137,11 +139,9 @@ function nwsToCode(s: string): number {
   return 3;
 }
 
-// api.weather.gov asks clients to identify themselves with a User-Agent. Browsers don't let pages set it
-// (and trying would force a CORS preflight), so only native/Node requests send ours.
-const NWS_UA = 'SkyCast/1.0 (https://vectorforgehq.app; Ethan@vectorforgehq.app)';
-export const NWS_H: Record<string, string> =
-  typeof document === 'undefined' ? { Accept: 'application/geo+json', 'User-Agent': NWS_UA } : { Accept: 'application/geo+json' };
+// api.weather.gov wants GeoJSON and an identifying User-Agent. The UA (with our contact address) is added to
+// every native request by http.ts; browsers don't let pages set it, so web requests identify by Origin.
+export const NWS_H: Record<string, string> = { Accept: 'application/geo+json' };
 const pointsCache = new Map<string, Promise<any>>();
 // /points lookup is shared by the forecast, alerts and verification code, so cache it per location
 export function nwsPoint(p: Place): Promise<any> {
@@ -254,7 +254,7 @@ export function parseMetNo(d: any, u: Units, offsetSec: number): SourceForecast 
 
 export async function fetchMetNoRaw(p: Place): Promise<any | null> {
   try {
-    // api.met.no wants <= 4 decimals; browsers can't set User-Agent, native fetch sends the app's own
+    // api.met.no wants <= 4 decimals and an identifying User-Agent (native: http.ts; web: the browser's Origin)
     return await getJson(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${p.lat.toFixed(4)}&lon=${p.lon.toFixed(4)}`);
   } catch {
     return null;

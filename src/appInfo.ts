@@ -3,6 +3,7 @@
 // Radar.tsx). Keep this in sync when a source is added or removed.
 import appJson from '../app.json';
 import { OPTIONAL_SOURCES } from './sources';
+import { CONTACT_EMAIL } from './userAgent';
 
 export const APP_NAME = appJson.expo.name;
 export const APP_VERSION = appJson.expo.version;
@@ -10,8 +11,9 @@ export const APP_BUILD = appJson.expo.ios.buildNumber;
 export const PUBLISHER = 'VectorForge, LLC';
 export const PUBLISHER_URL = 'https://vectorforgehq.app';
 export const PRIVACY_POLICY_URL = 'https://privacy.vectorforgehq.app/skycast';
-// Published contact address on vectorforgehq.app (site footer + organisation metadata).
-export const SUPPORT_EMAIL = 'Ethan@vectorforgehq.app';
+// Published contact address on vectorforgehq.app (site footer + organisation metadata). Defined in
+// userAgent.ts because every native API request also sends it in its User-Agent.
+export const SUPPORT_EMAIL = CONTACT_EMAIL;
 
 export type Credit = {
   name: string;
