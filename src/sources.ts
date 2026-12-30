@@ -136,7 +136,11 @@ function nwsToCode(s: string): number {
   return 3;
 }
 
-const NWS_H = { Accept: 'application/geo+json' };
+// api.weather.gov asks clients to identify themselves with a User-Agent. Browsers don't let pages set it
+// (and trying would force a CORS preflight), so only native/Node requests send ours.
+const NWS_UA = 'SkyCast/1.0 (https://vectorforgehq.app; Ethan@vectorforgehq.app)';
+export const NWS_H: Record<string, string> =
+  typeof document === 'undefined' ? { Accept: 'application/geo+json', 'User-Agent': NWS_UA } : { Accept: 'application/geo+json' };
 const pointsCache = new Map<string, Promise<any>>();
 // /points lookup is shared by the forecast, alerts and verification code, so cache it per location
 export function nwsPoint(p: Place): Promise<any> {
@@ -346,38 +350,6 @@ export const OPTIONAL_SOURCES = [
   { name: 'Pirate Weather', enabled: !!PIRATE_KEY, env: 'EXPO_PUBLIC_PIRATE_WEATHER_KEY' },
   { name: 'Tomorrow.io', enabled: !!TOMORROW_KEY, env: 'EXPO_PUBLIC_TOMORROW_KEY' },
 ];
-
-// ---------------- NWS alerts ----------------
-export type Alert = {
-  id: string;
-  event: string;
-  severity: string; // Extreme | Severe | Moderate | Minor | Unknown
-  headline: string;
-  description: string;
-  instruction: string | null;
-  ends: string | null;
-  sender: string;
-};
-const SEV_RANK: Record<string, number> = { Extreme: 0, Severe: 1, Moderate: 2, Minor: 3, Unknown: 4 };
-export async function fetchAlerts(p: Place): Promise<Alert[]> {
-  try {
-    const d = await getJson(`https://api.weather.gov/alerts/active?point=${p.lat.toFixed(4)},${p.lon.toFixed(4)}`, NWS_H);
-    return (d.features as any[])
-      .map((f) => ({
-        id: f.properties.id,
-        event: f.properties.event,
-        severity: f.properties.severity ?? 'Unknown',
-        headline: f.properties.headline ?? f.properties.event,
-        description: f.properties.description ?? '',
-        instruction: f.properties.instruction ?? null,
-        ends: f.properties.ends ?? f.properties.expires ?? null,
-        sender: f.properties.senderName ?? 'NWS',
-      }))
-      .sort((a, b) => (SEV_RANK[a.severity] ?? 9) - (SEV_RANK[b.severity] ?? 9));
-  } catch {
-    return []; // outside the US or API down
-  }
-}
 
 export async function fetchAll(p: Place, u: Units): Promise<SourceForecast[]> {
   const [om, nws, met, pirate, tmrw] = await Promise.all([
