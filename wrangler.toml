@@ -1,4 +1,7 @@
-# Cloudflare Pages project for the SkyCast web build
+# Cloudflare Pages project for the SkyCast web build.
+# The project is named "skycast"; its pages.dev subdomain is skycast-3ay.pages.dev (skycast.pages.dev
+# belongs to someone else) and its custom domain is skycast.vectorforgehq.app. Verified with
+# `npx wrangler pages project list` (Dec 29, 2026). Keep the name "skycast", not "skycast-3ay".
 name = "skycast"
 pages_build_output_dir = "dist-web"
 compatibility_date = "2026-12-01"
