@@ -12,6 +12,7 @@ import Radar from './src/Radar';
 import { calibrationFor, fetchScoreboard, type Scoreboard, type WindowStats } from './src/scoreboard';
 import { writeWidgets } from './src/widgetData';
 import { registerBackgroundRefresh } from './src/backgroundRefresh';
+import SourceTable, { HourlyNote, ModelHighsNote } from './src/SourceTable';
 
 const DEFAULT: Place = { name: 'Indianapolis', lat: 39.7684, lon: -86.1581, admin1: 'Indiana', country: 'US' };
 type Tab = 'today' | '10day' | 'radar' | 'sources';
@@ -486,6 +487,7 @@ function DailyView({ days, dayIdx, setDayIdx, hours, unit, hasScore, onScore }: 
         <View style={s.card}>
           <Text style={s.h2}>Hour by hour</Text>
           <Text style={s.dim}>Median of models; small text is the model range.</Text>
+          <HourlyNote d={d} hours={hours} />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, paddingTop: 10 }}>
             {hours.map((h) => (
               <View key={h.time} style={s.hour}>
@@ -504,28 +506,6 @@ function DailyView({ days, dayIdx, setDayIdx, hours, unit, hasScore, onScore }: 
       )}
       <SourceTable d={d} />
     </>
-  );
-}
-
-function SourceTable({ d }: { d: ConsensusDay }) {
-  return (
-    <View style={s.card}>
-      <Text style={s.h2}>What each source says</Text>
-      {d.perSource.map((p) => (
-        <View key={p.id} style={s.srcRow}>
-          <Text style={[s.text, { flex: 1.6 }]}>{p.name}</Text>
-          <Text style={{ flex: 0.5, fontSize: 16 }}>{wx(p.code).icon}</Text>
-          <Text style={[s.text, { flex: 1 }]}>{r(p.hi)}° / {r(p.lo)}°</Text>
-          <Text style={[s.text, { flex: 0.7, color: C.wet, textAlign: 'right' }]}>{r(p.pop)}%</Text>
-        </View>
-      ))}
-      <View style={[s.srcRow, { borderBottomWidth: 0 }]}>
-        <Text style={[s.text, { flex: 1.6, fontWeight: '700' }]}>Consensus</Text>
-        <Text style={{ flex: 0.5, fontSize: 16 }}>{wx(d.code).icon}</Text>
-        <Text style={[s.text, { flex: 1, fontWeight: '700' }]}>{r(d.hi)}° / {r(d.lo)}°</Text>
-        <Text style={[s.text, { flex: 0.7, color: C.wet, textAlign: 'right', fontWeight: '700' }]}>{r(d.pop)}%</Text>
-      </View>
-    </View>
   );
 }
 
@@ -575,6 +555,7 @@ function SourcesView({ days, unit }: { days: ConsensusDay[]; unit: 'F' | 'C' }) 
       </View>
       <View style={s.card}>
         <Text style={s.h2}>Model highs by day (°{unit})</Text>
+        <ModelHighsNote days={days} />
         <ScrollView horizontal>
           <View>
             <View style={s.srcRow}>

@@ -3,6 +3,20 @@ import type { SourceForecast } from './sources';
 
 export type Spread = { min: number; max: number; n: number };
 
+// One source's numbers for a day. hi/lo are exactly what feeds the consensus (peak-corrected when adj is
+// set), so the rows the app shows always bracket the consensus; rawHi/rawLo are the source's own output.
+export type PerSource = {
+  id: string;
+  name: string;
+  hi: number | null;
+  lo: number | null;
+  rawHi: number | null;
+  rawLo: number | null;
+  adj: { hi: number; lo: number } | null; // peak correction added to rawHi/rawLo, null when none
+  pop: number | null;
+  code: number | null;
+};
+
 export type ConsensusDay = {
   date: string;
   hi: number | null;
@@ -16,7 +30,7 @@ export type ConsensusDay = {
   confidence: 'high' | 'medium' | 'low' | 'n/a';
   agreeWet: number; // how many sources expect precip (pop >= 40 or wet code)
   sources: number;
-  perSource: { id: string; name: string; hi: number | null; lo: number | null; pop: number | null; code: number | null }[];
+  perSource: PerSource[];
   text?: string;
 };
 
@@ -75,7 +89,8 @@ const wpairs = <T,>(rows: T[], val: (r: T) => number | null | undefined, id: (r:
   rows.map((r) => ({ v: val(r), w: wOf(w, id(r)) })).filter((p): p is { v: number; w: number } => typeof p.v === 'number' && !isNaN(p.v));
 
 // adjust: optional per-source, per-day offsets for high/low (the scoreboard's peak correction). It feeds
-// the consensus high/low and the spread; perSource keeps each model's raw numbers.
+// the consensus high/low, the spread and perSource hi/lo alike (raw numbers kept in rawHi/rawLo), so every
+// number on screen comes from the same corrected values.
 export type Adjust = (sourceId: string, dayIndex: number) => { hi: number; lo: number } | null;
 
 export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', weights?: Weights, adjust?: Adjust): ConsensusDay[] {
@@ -88,7 +103,8 @@ export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', w
       .filter((r) => r.d)
       .map((r) => {
         const a = adjust?.(r.s.id, di);
-        return { ...r, hi: r.d!.hi == null ? null : r.d!.hi + (a?.hi ?? 0), lo: r.d!.lo == null ? null : r.d!.lo + (a?.lo ?? 0) };
+        const adj = a && (a.hi || a.lo) ? { hi: a.hi, lo: a.lo } : null;
+        return { ...r, adj, hi: r.d!.hi == null ? null : r.d!.hi + (adj?.hi ?? 0), lo: r.d!.lo == null ? null : r.d!.lo + (adj?.lo ?? 0) };
       });
     const his = nums(rows.map((r) => r.hi));
     const pops = nums(rows.map((r) => r.d!.pop));
@@ -115,7 +131,7 @@ export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', w
       confidence,
       agreeWet: wetVotes,
       sources: n,
-      perSource: rows.map((r) => ({ id: r.s.id, name: r.s.name, hi: r.d!.hi, lo: r.d!.lo, pop: r.d!.pop, code: r.d!.code })),
+      perSource: rows.map((r) => ({ id: r.s.id, name: r.s.name, hi: r.hi, lo: r.lo, rawHi: r.d!.hi, rawLo: r.d!.lo, adj: r.adj, pop: r.d!.pop, code: r.d!.code })),
       text: sources.find((s) => s.text?.[date])?.text?.[date],
     };
   });
