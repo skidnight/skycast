@@ -82,14 +82,20 @@ export async function writeWidgets(ctx: Omit<WidgetContext, 'updated'>, sources:
   push(buildTimeline(full, sources));
 }
 
+// The last place/units/weights the app showed (also what background alerts follow).
+export async function loadWidgetContext(): Promise<WidgetContext | null> {
+  const raw = await AsyncStorage.getItem(CTX_KEY);
+  return raw ? (JSON.parse(raw) as WidgetContext) : null;
+}
+
 // Called from the background task: refetch for the last place the app showed and
 // reuse the weights/peak correction the app last computed (no extra API calls).
-export async function refreshWidgetsInBackground(): Promise<boolean> {
-  const raw = await AsyncStorage.getItem(CTX_KEY);
-  if (!raw) return false;
-  const ctx = JSON.parse(raw) as WidgetContext;
+// Returns what it fetched so the alert checks can reuse it.
+export async function refreshWidgetsInBackground(): Promise<{ ctx: WidgetContext; sources: SourceForecast[] } | null> {
+  const ctx = await loadWidgetContext();
+  if (!ctx) return null;
   const sources = await fetchAll(ctx.place, { temp: ctx.unit });
-  if (!sources.length) return false;
+  if (!sources.length) return null;
   await writeWidgets({ place: ctx.place, unit: ctx.unit, weights: ctx.weights, cal: ctx.cal }, sources);
-  return true;
+  return { ctx, sources };
 }

@@ -38,6 +38,13 @@
       ],
       "expo-background-task",
       [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false,
+          "color": "#3b82f6"
+        }
+      ],
+      [
         "expo-widgets",
         {
           "enableAndroid": true,

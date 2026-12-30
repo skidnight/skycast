@@ -3,7 +3,7 @@ import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { fetchAlerts, fetchAll, OPTIONAL_SOURCES, searchPlaces, type Alert, type Place, type SourceForecast } from './src/sources';
+import { fetchAll, OPTIONAL_SOURCES, searchPlaces, type Place, type SourceForecast } from './src/sources';
 import { fetchVerification, type Verification } from './src/verification';
 import { DEFAULT_PREFS, loadPrefs, loadSaved, placeKey, storePrefs, storeSaved, type Prefs } from './src/storage';
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './src/consensus';
@@ -12,11 +12,14 @@ import Radar from './src/Radar';
 import { calibrationFor, fetchScoreboard, type Scoreboard, type WindowStats } from './src/scoreboard';
 import { writeWidgets } from './src/widgetData';
 import { registerBackgroundRefresh } from './src/backgroundRefresh';
+import { fetchNwsAlerts, type NwsAlert } from './src/alerts/nws';
+import AlertBanner from './src/alerts/AlertBanner';
+import { AlertSettingsButton } from './src/alerts/AlertSettings';
+import { useForecastSeen } from './src/alerts/useForecastSeen';
 
 const DEFAULT: Place = { name: 'Indianapolis', lat: 39.7684, lon: -86.1581, admin1: 'Indiana', country: 'US' };
 type Tab = 'today' | '10day' | 'radar' | 'sources';
 const C = { bg: '#0b1220', card: '#131c2e', line: '#22304a', text: '#e5edf7', dim: '#8ea0bb', accent: '#3b82f6', wet: '#38bdf8' };
-const SEV: Record<string, string> = { Extreme: '#a21caf', Severe: '#dc2626', Moderate: '#ea580c', Minor: '#ca8a04', Unknown: '#64748b' };
 const CONF = { high: '#22c55e', medium: '#eab308', low: '#ef4444', 'n/a': '#64748b' } as const;
 
 const r = (x: number | null | undefined) => (x == null ? '—' : String(Math.round(x)));
@@ -38,7 +41,7 @@ function SkyCast() {
   const [unit, setUnit] = useState<'F' | 'C'>('F');
   const [weightOn, setWeightOn] = useState(DEFAULT_PREFS.weightByAccuracy);
   const [saved, setSaved] = useState<Place[]>([]);
-  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [alerts, setAlerts] = useState<NwsAlert[]>([]);
   const [verif, setVerif] = useState<Verification | null>(null);
   const [verifLoading, setVerifLoading] = useState(true);
   const [sb, setSb] = useState<Scoreboard | null>(null);
@@ -59,7 +62,7 @@ function SkyCast() {
     setLoading(true);
     setErr(null);
     // alerts + verification are secondary: never block or fail the main forecast
-    fetchAlerts(place).then(setAlerts);
+    fetchNwsAlerts(place).then(setAlerts);
     setVerifLoading(true);
     fetchVerification(place, { temp: unit })
       .then(setVerif)
@@ -170,6 +173,7 @@ function SkyCast() {
     setLinkDate(null);
   }, [linkDate, days]);
   const hours = useMemo(() => (day ? consensusHourly(sources, day.date, weights) : []), [sources, day, weights]);
+  useForecastSeen(ready, place, unit, sources, days); // baseline for forecast-change alerts
 
   return (
     <SafeAreaView style={s.root}>
@@ -182,6 +186,7 @@ function SkyCast() {
         <Pressable onPress={toggleSave} style={[s.pill, { marginRight: 8 }]} accessibilityLabel={isSaved ? 'Remove saved location' : 'Save location'}>
           <Text style={[s.pillText, isSaved && { color: '#facc15' }]}>{isSaved ? '★' : '☆'}</Text>
         </Pressable>
+        <AlertSettingsButton place={place} style={[s.pill, { marginRight: 8 }]} textStyle={s.pillText} />
         <Pressable onPress={() => setUnit(unit === 'F' ? 'C' : 'F')} style={s.pill}>
           <Text style={s.pillText}>°{unit}</Text>
         </Pressable>
@@ -225,7 +230,7 @@ function SkyCast() {
         <ScrollView contentContainerStyle={{ padding: 12, gap: 12 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor="#fff" />}>
           {err && <Text style={{ color: CONF.low }}>Couldn't load: {err}</Text>}
           {loading && !days.length && <ActivityIndicator color="#fff" style={{ marginTop: 40 }} />}
-          {alerts.length > 0 && (tab === 'today' || tab === '10day') && <Alerts alerts={alerts} />}
+          {(tab === 'today' || tab === '10day') && <AlertBanner alerts={alerts} place={place} />}
           {day && tab === 'today' && <DailyView days={days} dayIdx={dayIdx} setDayIdx={setDayIdx} hours={hours} unit={unit} hasScore={hasScore} onScore={() => { setSbOpen(true); setTab('sources'); }} />}
           {tab === '10day' && days.map((d, i) => (
             <TenDayRow key={d.date} d={d} i={i} days={days} onPress={() => { setDayIdx(i); setTab('today'); }} />
@@ -240,36 +245,6 @@ function SkyCast() {
         </ScrollView>
       )}
     </SafeAreaView>
-  );
-}
-
-function Alerts({ alerts }: { alerts: Alert[] }) {
-  const [open, setOpen] = useState<string | null>(null);
-  return (
-    <View style={{ gap: 8 }}>
-      {alerts.map((a) => {
-        const c = SEV[a.severity] ?? SEV.Unknown;
-        const isOpen = open === a.id;
-        return (
-          <Pressable key={a.id} onPress={() => setOpen(isOpen ? null : a.id)} style={[s.card, { borderLeftWidth: 4, borderLeftColor: c, paddingVertical: 10 }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={{ fontSize: 16 }}>⚠️</Text>
-              <Text style={[s.text, { fontWeight: '700', flex: 1 }]}>{a.event}</Text>
-              <Text style={[s.small, { color: c, fontWeight: '700' }]}>{a.severity.toUpperCase()}</Text>
-            </View>
-            {a.ends && <Text style={[s.dim, { marginTop: 4 }]}>Until {new Date(a.ends).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })} · {a.sender}</Text>}
-            {isOpen ? (
-              <>
-                <Text style={[s.text, { marginTop: 8, lineHeight: 20 }]}>{a.description}</Text>
-                {a.instruction && <Text style={[s.text, { marginTop: 8, lineHeight: 20, fontWeight: '600' }]}>{a.instruction}</Text>}
-              </>
-            ) : (
-              <Text style={[s.small, { color: C.dim, marginTop: 4 }]}>Tap for details</Text>
-            )}
-          </Pressable>
-        );
-      })}
-    </View>
   );
 }
 

@@ -5,6 +5,7 @@
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
+import { checkAlertsInBackground } from './alerts/background';
 import { refreshWidgetsInBackground } from './widgetData';
 
 export const REFRESH_TASK = 'skycast-refresh';
@@ -13,14 +14,19 @@ export const REFRESH_TASK = 'skycast-refresh';
 // OS launches the app headless.
 if (Platform.OS !== 'web') {
   TaskManager.defineTask(REFRESH_TASK, async () => {
+    let fresh: Awaited<ReturnType<typeof refreshWidgetsInBackground>> = null;
+    let ok = true;
     try {
-      await refreshWidgetsInBackground();
-      // v1.2 alerts hook in here too: compare against last-seen consensus, fire a
-      // local notification (expo-notifications) if a rule trips. See ROADMAP-v1.2.
-      return BackgroundTask.BackgroundTaskResult.Success;
+      fresh = await refreshWidgetsInBackground();
     } catch {
-      return BackgroundTask.BackgroundTaskResult.Failed;
+      ok = false;
     }
+    // Local alert notifications (NWS severe alerts, forecast changes). Reuses the widget fetch;
+    // never allowed to fail the task or the widget refresh.
+    try {
+      await checkAlertsInBackground(fresh);
+    } catch {}
+    return ok ? BackgroundTask.BackgroundTaskResult.Success : BackgroundTask.BackgroundTaskResult.Failed;
   });
 }
 
