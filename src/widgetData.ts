@@ -5,7 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './consensus';
 import { calibrationFor, type Calibration } from './scoreboard';
-import { fetchAll, type Place, type SourceForecast } from './sources';
+import { fetchForecast, NoForecastError, type Place, type SourceForecast } from './sources';
 import { wx } from './weatherCodes';
 import ForecastWidget from './widgets/Forecast';
 import { plistSafe, type ForecastWidgetProps, type WidgetDay } from './widgets/types';
@@ -88,14 +88,28 @@ export async function loadWidgetContext(): Promise<WidgetContext | null> {
   return raw ? (JSON.parse(raw) as WidgetContext) : null;
 }
 
+// What the background refresh fetched. modelsOk = false when Open-Meteo was unavailable and the forecast
+// is NWS only (US), so alert checks don't mistake the thinner source mix for a forecast change.
+export type BackgroundForecast = { ctx: WidgetContext; sources: SourceForecast[]; modelsOk: boolean };
+
 // Called from the background task: refetch for the last place the app showed and
 // reuse the weights/peak correction the app last computed (no extra API calls).
+// Background-safe sources only: MET Norway is never called while the app isn't in use (its terms), and
+// Open-Meteo is skipped during a refusal cooldown (openMeteoGate.ts), leaving NWS in the US.
 // Returns what it fetched so the alert checks can reuse it.
-export async function refreshWidgetsInBackground(): Promise<{ ctx: WidgetContext; sources: SourceForecast[] } | null> {
+export async function refreshWidgetsInBackground(): Promise<BackgroundForecast | null> {
   const ctx = await loadWidgetContext();
   if (!ctx) return null;
-  const sources = await fetchAll(ctx.place, { temp: ctx.unit });
+  let fc: Awaited<ReturnType<typeof fetchForecast>>;
+  try {
+    fc = await fetchForecast(ctx.place, { temp: ctx.unit }, { background: true });
+  } catch (e) {
+    // outside the US while Open-Meteo is paused there's nothing background-safe to fetch: not a failure
+    if (e instanceof NoForecastError && !e.openMeteo.ok && e.openMeteo.kind !== 'failed') return null;
+    throw e;
+  }
+  const { sources, openMeteo } = fc;
   if (!sources.length) return null;
   await writeWidgets({ place: ctx.place, unit: ctx.unit, weights: ctx.weights, cal: ctx.cal }, sources);
-  return { ctx, sources };
+  return { ctx, sources, modelsOk: openMeteo.ok };
 }

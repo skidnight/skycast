@@ -34,7 +34,8 @@ export type ConsensusDay = {
   text?: string;
 };
 
-export type ConsensusHour = { time: string; temp: number | null; tMin: number | null; tMax: number | null; pop: number | null; code: number | null };
+// n = how many sources have a temperature for that hour (1 = no range to show)
+export type ConsensusHour = { time: string; temp: number | null; tMin: number | null; tMax: number | null; pop: number | null; code: number | null; n: number };
 
 const nums = (xs: (number | null | undefined)[]) => xs.filter((x): x is number => typeof x === 'number' && !isNaN(x));
 
@@ -94,7 +95,9 @@ const wpairs = <T,>(rows: T[], val: (r: T) => number | null | undefined, id: (r:
 export type Adjust = (sourceId: string, dayIndex: number) => { hi: number; lo: number } | null;
 
 export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', weights?: Weights, adjust?: Adjust): ConsensusDay[] {
-  const dates = sources.find((s) => s.daily.length >= 10)?.daily.map((d) => d.date) ?? sources[0]?.daily.map((d) => d.date) ?? [];
+  // the models' 10-day calendar; without them (Open-Meteo unavailable) every date any source covers
+  const full = sources.find((s) => s.daily.length >= 10);
+  const dates = full ? full.daily.map((d) => d.date) : Array.from(new Set(sources.flatMap((s) => s.daily.map((d) => d.date)))).sort();
   const tight = tempUnit === 'F' ? 4 : 2;
   const loose = tempUnit === 'F' ? 8 : 4.5;
   return dates.map((date, di) => {
@@ -117,7 +120,8 @@ export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', w
     const split = n >= 3 && wetVotes > 0 && wetVotes < n && Math.min(wetVotes, n - wetVotes) / n >= 0.34;
     let confidence: ConsensusDay['confidence'] = 'n/a';
     if (his.length >= 2) confidence = range <= tight && !split ? 'high' : range <= loose ? 'medium' : 'low';
-    if (confidence === 'high' && split) confidence = 'medium';
+    // two sources agreeing is thin evidence (e.g. only NWS + MET Norway while Open-Meteo is unavailable)
+    if (confidence === 'high' && (split || his.length < 3)) confidence = 'medium';
     return {
       date,
       hi: weightedMedian(wpairs(rows, (r) => r.hi, (r) => r.s.id, weights)),
@@ -140,7 +144,10 @@ export function consensusDaily(sources: SourceForecast[], tempUnit: 'F' | 'C', w
 export function consensusHourly(sources: SourceForecast[], date: string, weights?: Weights): ConsensusHour[] {
   const withHourly = sources.filter((s) => s.hourly.length);
   if (!withHourly.length) return [];
-  const times = withHourly[0].hourly.map((h) => h.time).filter((t) => t.startsWith(date));
+  // the first hourly source's hours (the models'); if it has none that day (e.g. MET Norway's hourly steps
+  // stop after ~2.5 days), every hour any source has
+  let times = withHourly[0].hourly.map((h) => h.time).filter((t) => t.startsWith(date));
+  if (!times.length) times = Array.from(new Set(withHourly.flatMap((s) => s.hourly.map((h) => h.time).filter((t) => t.startsWith(date))))).sort();
   return times.map((time) => {
     const pairs = withHourly.map((s) => ({ s, h: s.hourly.find((h) => h.time === time) })).filter((x) => x.h);
     const hs = pairs.map((x) => x.h);
@@ -153,6 +160,7 @@ export function consensusHourly(sources: SourceForecast[], date: string, weights
       tMax: temps.length ? Math.max(...temps) : null,
       pop: pops.length ? Math.round(mean(pops)!) : null,
       code: voteCode(nums(hs.map((h) => h!.code))),
+      n: temps.length,
     };
   });
 }

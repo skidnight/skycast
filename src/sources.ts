@@ -6,8 +6,11 @@
 // Optional keyed sources, enabled only when the key is set at build time:
 //  - Pirate Weather: EXPO_PUBLIC_PIRATE_WEATHER_KEY
 //  - Tomorrow.io:    EXPO_PUBLIC_TOMORROW_KEY
-// Every native request sends SkyCast's identifying User-Agent (userAgent.ts, added in http.ts).
+// Every native request sends SkyCast's identifying User-Agent (userAgent.ts, added in http.ts). Open-Meteo
+// calls go through openMeteoGate.ts, which backs off after a refusal; fetchForecast() then builds the
+// forecast from the other sources.
 import { fetchJson } from './http';
+import { activeCooldown, knownUtcOffset, openMeteoJson, openMeteoStatus, rememberUtcOffset, type OpenMeteoStatus } from './openMeteoGate';
 
 export type Units = { temp: 'F' | 'C' };
 
@@ -34,7 +37,7 @@ export type SourceForecast = {
   daily: DailyPoint[];
   hourly: HourlyPoint[];
   text?: Record<string, string>; // date -> narrative (NWS)
-  utcOffset?: number; // place's UTC offset in seconds (set on Open-Meteo model sources; dates/times above are local)
+  utcOffset?: number; // place's UTC offset in seconds (set on Open-Meteo model sources and NWS; dates/times above are local)
 };
 
 export type Place = { name: string; lat: number; lon: number; country?: string; admin1?: string };
@@ -69,8 +72,8 @@ export function openMeteoUrl(url: string, key: string | undefined = OPEN_METEO_K
   return `https://${host}.open-meteo.com${m[2]}${m[2].includes('?') ? '&' : '?'}apikey=${encodeURIComponent(key)}`;
 }
 
-// Plain GET + JSON: the shared User-Agent on native (http.ts), and a timeout so one stalled provider can't
-// hold up the whole forecast. No retry. Throws HttpError on a non-2xx.
+// Plain GET + JSON for the non-Open-Meteo sources: the shared User-Agent on native (http.ts), and a timeout
+// so one stalled provider can't hold up the whole forecast. No retry. Throws HttpError on a non-2xx.
 export function getJson(url: string, headers?: Record<string, string>): Promise<any> {
   return fetchJson(url, { headers, timeoutMs: 20000, retries: 0 });
 }
@@ -99,7 +102,9 @@ export async function fetchOpenMeteo(p: Place, u: Units): Promise<{ sources: Sou
     wind_speed_unit: u.temp === 'F' ? 'mph' : 'kmh',
     precipitation_unit: u.temp === 'F' ? 'inch' : 'mm',
   });
-  const d = await getJson(openMeteoUrl(`https://api.open-meteo.com/v1/forecast?${q}`));
+  // bounded: if Open-Meteo stalls, the other sources are shown after ~15 s instead of waiting it out
+  const d = await openMeteoJson(openMeteoUrl(`https://api.open-meteo.com/v1/forecast?${q}`), { timeoutMs: 10000, retries: 1, deadline: Date.now() + 15000 });
+  if (typeof d?.utc_offset_seconds === 'number') rememberUtcOffset(p.lat, p.lon, d.utc_offset_seconds).catch(() => {});
   const sources = MODELS.map((m) => {
     const dv = (k: string) => (d.daily[`${k}_${m.id}`] ?? []) as (number | null)[];
     const hv = (k: string) => (d.hourly[`${k}_${m.id}`] ?? []) as (number | null)[];
@@ -154,6 +159,44 @@ export function nwsPoint(p: Place): Promise<any> {
   return pointsCache.get(k)!;
 }
 
+// "2026-12-30T06:00:00-05:00" -> -18000 (seconds); null when the string has no offset
+export function isoOffsetSec(s: unknown): number | null {
+  if (typeof s !== 'string') return null;
+  if (/Z$/.test(s)) return 0;
+  const m = s.match(/([+-])(\d{2}):?(\d{2})$/);
+  return m ? (m[1] === '-' ? -1 : 1) * (+m[2] * 3600 + +m[3] * 60) : null;
+}
+
+const nwsTemp = (per: any, u: Units): number => {
+  const t: number = per.temperature;
+  if (u.temp === 'C' && per.temperatureUnit === 'F') return ((t - 32) * 5) / 9;
+  if (u.temp === 'F' && per.temperatureUnit === 'C') return (t * 9) / 5 + 32;
+  return t;
+};
+
+// NWS hourly forecast -> hourly points in the place's local time (the startTime offset is the place's).
+export function parseNwsHourly(fc: any, u: Units): HourlyPoint[] {
+  return ((fc?.properties?.periods ?? []) as any[])
+    .filter((per) => typeof per?.startTime === 'string' && typeof per.temperature === 'number')
+    .map((per) => ({
+      time: `${(per.startTime as string).slice(0, 13)}:00`,
+      temp: nwsTemp(per, u),
+      pop: per.probabilityOfPrecipitation?.value ?? null,
+      code: per.shortForecast ? nwsToCode(per.shortForecast) : null,
+    }));
+}
+
+// Only fetched when the Open-Meteo models are missing, so the hour-by-hour strip and the widget's "now"
+// temperature still have something to show. [] on any failure.
+export async function fetchNwsHourly(p: Place, u: Units): Promise<HourlyPoint[]> {
+  try {
+    const pt = await nwsPoint(p);
+    return parseNwsHourly(await getJson(pt.properties.forecastHourly, NWS_H), u);
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchNws(p: Place, u: Units): Promise<SourceForecast | null> {
   const h = NWS_H;
   try {
@@ -163,8 +206,7 @@ export async function fetchNws(p: Place, u: Units): Promise<SourceForecast | nul
     const text: Record<string, string> = {};
     for (const per of fc.properties.periods as any[]) {
       const date = (per.startTime as string).slice(0, 10);
-      let t: number = per.temperature;
-      if (u.temp === 'C' && per.temperatureUnit === 'F') t = ((t - 32) * 5) / 9;
+      const t = nwsTemp(per, u);
       const pop = per.probabilityOfPrecipitation?.value ?? null;
       const row = (byDate[date] ??= { date, hi: null, lo: null, pop: null, precip: null, wind: null, code: null });
       if (per.isDaytime) {
@@ -177,7 +219,8 @@ export async function fetchNws(p: Place, u: Units): Promise<SourceForecast | nul
       }
       if (pop != null) row.pop = Math.max(row.pop ?? 0, pop);
     }
-    return { id: 'nws', name: 'NWS (official)', daily: Object.values(byDate), hourly: [], text };
+    const utcOffset = isoOffsetSec(fc.properties.periods?.[0]?.startTime);
+    return { id: 'nws', name: 'NWS (official)', daily: Object.values(byDate), hourly: [], text, ...(utcOffset == null ? {} : { utcOffset }) };
   } catch {
     return null; // outside the US or NWS down; the models still work
   }
@@ -185,8 +228,10 @@ export async function fetchNws(p: Place, u: Units): Promise<SourceForecast | nul
 
 export async function searchPlaces(name: string): Promise<Place[]> {
   if (name.trim().length < 2) return [];
-  const d = await getJson(
+  // throws OpenMeteoUnavailable / HttpError when Open-Meteo refuses; placeSearch.ts falls back from there
+  const d = await openMeteoJson(
     openMeteoUrl(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=6&language=en`),
+    { timeoutMs: 8000, retries: 1 },
   );
   return (d.results ?? []).map((r: any) => ({
     name: r.name,
@@ -215,7 +260,10 @@ export function metSymbolToCode(sym: string | undefined): number | null {
   return 3;
 }
 
-export function parseMetNo(d: any, u: Units, offsetSec: number): SourceForecast {
+// opts.partialToday: also keep today when only the rest of it is left (the series starts at the current
+// hour). Used when the Open-Meteo models are missing, so the forecast still starts at today: the high only
+// while the afternoon is still ahead, the low only before the early morning has passed.
+export function parseMetNo(d: any, u: Units, offsetSec: number, opts: { partialToday?: boolean } = {}): SourceForecast {
   const ts: any[] = d.properties.timeseries;
   const hourly: HourlyPoint[] = [];
   const byDate: Record<string, { temps: number[]; hours: number[]; precip: number; wind: number[]; codes: { h: number; c: number }[] }> = {};
@@ -234,15 +282,17 @@ export function parseMetNo(d: any, u: Units, offsetSec: number): SourceForecast 
     if (code != null) b.codes.push({ h: hr, c: code });
     if (n1 && det.air_temperature != null) hourly.push({ time, temp: cToU(det.air_temperature, u), pop: null, code });
   }
+  const full = (b: { hours: number[] }) => b.hours.length > 0 && Math.min(...b.hours) <= 7 && Math.max(...b.hours) >= 15;
   const daily: DailyPoint[] = Object.entries(byDate)
     // need data across the day (morning through afternoon) for a fair high/low
-    .filter(([, b]) => b.hours.length && Math.min(...b.hours) <= 7 && Math.max(...b.hours) >= 15)
+    .filter(([, b], i) => full(b) || (opts.partialToday && i === 0 && b.hours.length > 0))
     .map(([date, b]) => {
       const noon = [...b.codes].sort((x, y) => Math.abs(x.h - 13) - Math.abs(y.h - 13))[0];
+      const first = Math.min(...b.hours);
       return {
         date,
-        hi: Math.max(...b.temps),
-        lo: Math.min(...b.temps),
+        hi: full(b) || first <= 15 ? Math.max(...b.temps) : null,
+        lo: full(b) || first <= 7 ? Math.min(...b.temps) : null,
         pop: null, // MET's global product has no precip probability
         precip: mmToU(b.precip, u),
         wind: b.wind.length ? Math.max(...b.wind) : null,
@@ -252,6 +302,8 @@ export function parseMetNo(d: any, u: Units, offsetSec: number): SourceForecast 
   return { id: 'metno', name: 'MET Norway', daily, hourly };
 }
 
+// Foreground only: MET Norway's terms say apps must not fetch while they aren't in use, so the background
+// refresh (widgets, alerts) never calls it.
 export async function fetchMetNoRaw(p: Place): Promise<any | null> {
   try {
     // api.met.no wants <= 4 decimals and an identifying User-Agent (native: http.ts; web: the browser's Origin)
@@ -352,24 +404,77 @@ export const OPTIONAL_SOURCES = [
   { name: 'Tomorrow.io', enabled: !!TOMORROW_KEY, env: 'EXPO_PUBLIC_TOMORROW_KEY' },
 ];
 
-export async function fetchAll(p: Place, u: Units): Promise<SourceForecast[]> {
+// Never fetched by the background refresh (see fetchForecast).
+export const FOREGROUND_ONLY = new Set(['metno']);
+
+const SHORT_NAMES: Record<string, string> = { nws: 'NWS', metno: 'MET Norway', pirate: 'Pirate Weather', tomorrow: 'Tomorrow.io' };
+export const shortSourceName = (s: Pick<SourceForecast, 'id' | 'name'>) => SHORT_NAMES[s.id] ?? s.name;
+export const isModelSource = (s: Pick<SourceForecast, 'id'>) => MODELS.some((m) => m.id === s.id);
+
+export type ForecastBundle = {
+  sources: SourceForecast[];
+  openMeteo: OpenMeteoStatus; // ok, or why the four models are missing from `sources`
+  utcOffset: number; // the place's UTC offset used to place the UTC-based sources in local days/hours
+};
+
+// Thrown when no source at all answered.
+export class NoForecastError extends Error {
+  openMeteo: OpenMeteoStatus;
+  constructor(status: OpenMeteoStatus) {
+    super(
+      status.ok || status.kind === 'failed'
+        ? "Couldn't reach any forecast source. Check your connection and pull down to try again."
+        : 'Model forecasts (Open-Meteo) are unavailable right now and no other source answered for this place. Pull down to try again.',
+    );
+    this.name = 'NoForecastError';
+    this.openMeteo = status;
+  }
+}
+
+// The place's UTC offset when Open-Meteo (which normally supplies it) is missing: NWS's own timestamps,
+// Pirate Weather's offset, the device's zone for "Current location", the last offset Open-Meteo gave for
+// this place, and finally a longitude estimate.
+async function fallbackOffset(p: Place, nws: SourceForecast | null, pirate: any | null): Promise<number> {
+  if (typeof nws?.utcOffset === 'number') return nws.utcOffset;
+  if (typeof pirate?.offset === 'number') return Math.round(pirate.offset * 3600);
+  if (p.name === 'Current location') return -new Date().getTimezoneOffset() * 60;
+  return (await knownUtcOffset(p.lat, p.lon).catch(() => null)) ?? Math.round(p.lon / 15) * 3600;
+}
+
+// Everything the forecast screen (and widget) needs. Open-Meteo's four models are the core; when Open-Meteo
+// refuses, is paused after a refusal (openMeteoGate.ts) or keeps failing, the forecast is built from the
+// other sources instead and `openMeteo` says why. Throws NoForecastError only if nothing answered.
+// opts.background (widget/alert refresh): MET Norway isn't called, per its terms; in the US NWS still is.
+export async function fetchForecast(p: Place, u: Units, opts: { background?: boolean } = {}): Promise<ForecastBundle> {
   const [om, nws, met, pirate, tmrw] = await Promise.all([
-    fetchOpenMeteo(p, u),
+    fetchOpenMeteo(p, u).then(
+      (r) => ({ ok: true as const, ...r }),
+      (e: unknown) => ({ ok: false as const, e }),
+    ),
     fetchNws(p, u),
-    fetchMetNoRaw(p),
+    opts.background ? Promise.resolve(null) : fetchMetNoRaw(p),
     fetchPirateRaw(p, u),
     fetchTomorrowRaw(p, u),
   ]);
-  const out = [...om.sources];
+  const status: OpenMeteoStatus = om.ok ? { ok: true } : openMeteoStatus(om.e, await activeCooldown());
+  // without the models, NWS's hourly forecast keeps the hour-by-hour strip and the widget's "now" going
+  if (!om.ok && nws) nws.hourly = await fetchNwsHourly(p, u);
+  const off = om.ok ? om.utcOffset : await fallbackOffset(p, nws, pirate);
+  const out: SourceForecast[] = om.ok ? [...om.sources] : [];
   const safe = (f: () => SourceForecast) => {
     try {
       const s = f();
       if (s.daily.length) out.push(s);
     } catch {}
   };
-  if (met) safe(() => parseMetNo(met, u, om.utcOffset));
-  if (pirate) safe(() => parsePirate(pirate, u, om.utcOffset));
-  if (tmrw) safe(() => parseTomorrow(tmrw, u, om.utcOffset));
+  if (met) safe(() => parseMetNo(met, u, off, { partialToday: !om.ok }));
+  if (pirate) safe(() => parsePirate(pirate, u, off));
+  if (tmrw) safe(() => parseTomorrow(tmrw, u, off));
   if (nws) out.push(nws);
-  return out;
+  if (!out.length) throw new NoForecastError(status);
+  return { sources: out, openMeteo: status, utcOffset: off };
+}
+
+export async function fetchAll(p: Place, u: Units, opts: { background?: boolean } = {}): Promise<SourceForecast[]> {
+  return (await fetchForecast(p, u, opts)).sources;
 }

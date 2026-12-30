@@ -9,6 +9,7 @@
 // Truth: in the US, hourly observations from the nearest NWS station. Elsewhere we fall
 // back to the models' own analyses (hour-0 values) averaged together, which is a weaker
 // reference and is labelled as such in the UI.
+import { openMeteoJson } from './openMeteoGate';
 import { getJson, MODELS, nwsPoint, NWS_H, openMeteoUrl, type Place, type Units } from './sources';
 import { previousRunsAllowed } from './trackRecord/plan';
 import { loadTrackFor } from './trackRecord/snapshots';
@@ -72,9 +73,9 @@ async function fetchPreviousDay1(p: Place, u: Units): Promise<any | null> {
     temperature_unit: u.temp === 'F' ? 'fahrenheit' : 'celsius',
   });
   try {
-    return await getJson(openMeteoUrl(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`));
+    return await openMeteoJson(openMeteoUrl(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`));
   } catch {
-    return null;
+    return null; // not in the plan, refused/paused (openMeteoGate.ts) or down: use the device's snapshots
   }
 }
 

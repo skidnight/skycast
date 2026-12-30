@@ -86,6 +86,8 @@ Optional keyed sources (enabled when the key is set, e.g. in `.env.local`):
 
 Please respect each provider's terms of use and rate limits.
 
+**Identification and the Open-Meteo fallback.** Every native request sends `User-Agent: SkyCast/<version> (+https://skycast.vectorforgehq.app; Ethan@vectorforgehq.app)` (`src/userAgent.ts`; the web build leaves the browser's own UA alone). If Open-Meteo refuses (429 rate/daily limit, 403 blocked, or another 4xx refusal) or keeps failing, the app still shows a forecast built from NWS, MET Norway and any keyed sources, with a one-line notice. After a refusal it stops calling Open-Meteo for a cooldown stored on the device (until the next UTC day for the daily limit, about an hour otherwise; timeouts and network errors don't start one), and city search falls back to the device geocoder on iOS/Android. The background refresh never calls MET Norway (its terms) and falls back to NWS only. See `src/openMeteoGate.ts` and `fetchForecast()` in `src/sources.ts`.
+
 Credits and licences for every service the app calls are listed in the in-app **About & data sources** screen (footer link; `src/appInfo.ts`). The radar map shows its Esri / RainViewer / IEM credits on the map.
 
 ## Getting started

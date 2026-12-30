@@ -40,10 +40,13 @@ export function hourlyNote(d: ConsensusDay, hours: ConsensusHour[]): string | nu
   const corrTxt = corr
     ? ` (including the peak correction, ${[corr.hi ? `${signedDeg(corr.hi)} on highs` : '', corr.lo ? `${signedDeg(corr.lo)} on lows` : ''].filter(Boolean).join(', ')})`
     : '';
-  const flatter = (!hiGap || hMax < dHi!) && (!loGap || hMin > dLo!);
+  // only one source has hourly data (e.g. Open-Meteo unavailable): there's no "middle model" to explain
+  const single = hours.every((h) => h.n <= 1);
+  const flatter = !single && (!hiGap || hMax < dHi!) && (!loGap || hMin > dLo!);
   if (flatter) {
     const parts = [hiGap ? `peaks at ${hMax}° vs the ${dHi}° high` : '', loGap ? `bottoms out at ${hMin}° vs the ${dLo}° low` : ''].filter(Boolean);
     return `The strip ${parts.join(' and ')}: models peak at different hours, so the hour-by-hour middle runs flatter than the daily numbers, which are the middle of each source's own high and low${corrTxt}.`;
   }
-  return `The daily high/low (${dHi ?? '—'}°/${dLo ?? '—'}°) come from each source's own daily numbers${corrTxt}, including sources without hourly data; the strip is the middle model each hour (${hMin}–${hMax}°), so they can differ.`;
+  const strip = single ? 'the strip is the one source with hourly data' : 'the strip is the middle model each hour';
+  return `The daily high/low (${dHi ?? '—'}°/${dLo ?? '—'}°) come from each source's own daily numbers${corrTxt}, including sources without hourly data; ${strip} (${hMin}–${hMax}°), so they can differ.`;
 }

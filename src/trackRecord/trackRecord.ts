@@ -15,7 +15,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Weights } from '../consensus';
 import { computeScoreboard, fetchScoreboard, stationDaily, type Scoreboard, type Truth } from '../scoreboard';
-import { getJson, MODELS, openMeteoUrl, type Place, type Units } from '../sources';
+import { openMeteoJson } from '../openMeteoGate';
+import { MODELS, openMeteoUrl, type Place, type Units } from '../sources';
 import { previousRunsAllowed } from './plan';
 import { addDays, daysBetween, LEADS, loadTrackFor, localToday, type Track } from './snapshots';
 
@@ -138,9 +139,9 @@ export async function fetchRecentAnalysis(p: Place, u: Units, pastDays: number, 
     precipitation_unit: u.temp === 'F' ? 'inch' : 'mm',
   });
   try {
-    return await getJson(openMeteoUrl(`https://api.open-meteo.com/v1/forecast?${q}`));
+    return await openMeteoJson(openMeteoUrl(`https://api.open-meteo.com/v1/forecast?${q}`));
   } catch {
-    return null;
+    return null; // refused/paused (openMeteoGate.ts) or down: grading outside the US just waits
   }
 }
 

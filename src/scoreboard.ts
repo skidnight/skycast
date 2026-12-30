@@ -17,7 +17,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { weightedMedian, type Weights } from './consensus';
 import { fetchStationDaily } from './observations';
-import { getJson, MODELS, openMeteoUrl, type Place, type Units } from './sources';
+import { openMeteoJson } from './openMeteoGate';
+import { MODELS, openMeteoUrl, type Place, type Units } from './sources';
 
 export type Lead = 1 | 3;
 export type DayScore = {
@@ -263,7 +264,7 @@ export async function fetchPreviousRuns(p: Place, u: Units): Promise<any> {
     temperature_unit: u.temp === 'F' ? 'fahrenheit' : 'celsius',
     precipitation_unit: u.temp === 'F' ? 'inch' : 'mm',
   });
-  return getJson(openMeteoUrl(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`));
+  return openMeteoJson(openMeteoUrl(`https://previous-runs-api.open-meteo.com/v1/forecast?${q}`));
 }
 
 const CACHE_MS = 6 * 3600e3;

@@ -3,7 +3,9 @@ import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { fetchAll, OPTIONAL_SOURCES, searchPlaces, type Place, type SourceForecast } from './src/sources';
+import { fetchForecast, FOREGROUND_ONLY, isModelSource, OPTIONAL_SOURCES, shortSourceName, type Place, type SourceForecast } from './src/sources';
+import { fallbackNotice, type OpenMeteoStatus } from './src/openMeteoGate';
+import { searchPlacesWithFallback } from './src/placeSearch';
 import { fetchVerification, type Verification } from './src/verification';
 import { DEFAULT_PREFS, loadPrefs, loadSaved, placeKey, storePrefs, storeSaved, type Prefs } from './src/storage';
 import { agreementSummary, consensusDaily, consensusHourly, type ConsensusDay } from './src/consensus';
@@ -52,6 +54,7 @@ function SkyCast() {
   const [track, setTrack] = useState<TrackRecord | null>(null);
   const [sbLoading, setSbLoading] = useState(false);
   const [sources, setSources] = useState<SourceForecast[]>([]);
+  const [omStatus, setOmStatus] = useState<OpenMeteoStatus>({ ok: true }); // why the models are missing, if they are
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('today');
@@ -59,6 +62,7 @@ function SkyCast() {
   const [dayIdx, setDayIdx] = useState(0);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Place[]>([]);
+  const [searchNote, setSearchNote] = useState<string | null>(null); // e.g. city search unavailable
   const [sbOpen, setSbOpen] = useState(false); // scoreboard stays collapsed until "Details" is tapped
   const [linkDate, setLinkDate] = useState<string | null>(null); // from a widget tap: skycast://day/YYYY-MM-DD
 
@@ -74,10 +78,12 @@ function SkyCast() {
       .catch(() => setVerif(null))
       .finally(() => setVerifLoading(false));
     try {
-      const src = await fetchAll(place, { temp: unit });
-      setSources(src);
+      // Open-Meteo refused or paused (openMeteoGate.ts): still a forecast, from NWS / MET Norway / keyed sources
+      const fc = await fetchForecast(place, { temp: unit });
+      setSources(fc.sources);
+      setOmStatus(fc.openMeteo);
       // track record: save what the models say about tomorrow and day 3 (once per place per day, on-device)
-      logForecastSnapshot(place, unit, src);
+      logForecastSnapshot(place, unit, fc.sources);
     } catch (e: any) {
       setErr(String(e?.message ?? e));
     } finally {
@@ -125,12 +131,25 @@ function SkyCast() {
     setPlace(p);
     setQuery('');
     setResults([]);
+    setSearchNote(null);
     setDayIdx(0);
   };
 
   useEffect(() => {
-    const t = setTimeout(() => searchPlaces(query).then(setResults).catch(() => setResults([])), 300);
-    return () => clearTimeout(t);
+    let live = true; // ignore answers for a query the user has already typed past
+    const t = setTimeout(
+      () =>
+        searchPlacesWithFallback(query).then((r) => {
+          if (!live) return;
+          setResults(r.places);
+          setSearchNote(query.trim().length >= 2 ? r.note : null);
+        }),
+      300,
+    );
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
   }, [query]);
 
   const weights = weightOn ? verif?.weights : undefined;
@@ -184,7 +203,16 @@ function SkyCast() {
     setLinkDate(null);
   }, [linkDate, days]);
   const hours = useMemo(() => (day ? consensusHourly(sources, day.date, weights) : []), [sources, day, weights]);
-  useForecastSeen(ready, place, unit, sources, days); // baseline for forecast-change alerts
+  const hourlyFrom = useMemo(() => (day ? sources.filter((x) => x.hourly.some((h) => h.time.startsWith(day.date))).map(shortSourceName) : []), [sources, day]);
+  // Baseline for forecast-change alerts, built from the sources the background check can fetch (no MET
+  // Norway there) so a different source mix isn't reported as a change. Not recorded while the models are
+  // missing: the last full forecast stays the baseline.
+  const alertDays = useMemo(
+    () => consensusDaily(sources.filter((x) => !FOREGROUND_ONLY.has(x.id)), unit, weights, calibrationFor(cal)),
+    [sources, unit, weights, cal],
+  );
+  useForecastSeen(ready && omStatus.ok, place, unit, sources, alertDays);
+  const notice = useMemo(() => fallbackNotice(omStatus, sources.filter((x) => !isModelSource(x)).map(shortSourceName)), [omStatus, sources]);
 
   return (
     <SafeAreaView style={s.root}>
@@ -213,6 +241,7 @@ function SkyCast() {
         ))}
       </ScrollView>
       <TextInput value={query} onChangeText={setQuery} placeholder="Search a city…" placeholderTextColor={C.dim} style={s.search} />
+      {searchNote && <Text style={[s.small, { color: C.dim, marginHorizontal: 18, marginTop: 4 }]}>{searchNote}</Text>}
       {results.length > 0 && (
         <View style={s.results}>
           {results.map((p) => (
@@ -240,9 +269,14 @@ function SkyCast() {
       ) : (
         <ScrollView contentContainerStyle={{ padding: 12, gap: 12 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor="#fff" />}>
           {err && <Text style={{ color: CONF.low }}>Couldn't load: {err}</Text>}
+          {notice && days.length > 0 && (
+            <Text style={s.notice} accessibilityRole="alert">
+              {notice}
+            </Text>
+          )}
           {loading && !days.length && <ActivityIndicator color="#fff" style={{ marginTop: 40 }} />}
           {(tab === 'today' || tab === '10day') && <AlertBanner alerts={alerts} place={place} />}
-          {day && tab === 'today' && <DailyView days={days} dayIdx={dayIdx} setDayIdx={setDayIdx} hours={hours} unit={unit} hasScore={hasScore} onScore={() => { setSbOpen(true); setTab('sources'); }} />}
+          {day && tab === 'today' && <DailyView days={days} dayIdx={dayIdx} setDayIdx={setDayIdx} hours={hours} hourlyFrom={hourlyFrom} models={omStatus.ok} unit={unit} hasScore={hasScore} onScore={() => { setSbOpen(true); setTab('sources'); }} />}
           {tab === '10day' && days.map((d, i) => (
             <TenDayRow key={d.date} d={d} i={i} days={days} onPress={() => { setDayIdx(i); setTab('today'); }} />
           ))}
@@ -466,8 +500,15 @@ function ConfBadge({ d }: { d: ConsensusDay }) {
   );
 }
 
-function DailyView({ days, dayIdx, setDayIdx, hours, unit, hasScore, onScore }: { days: ConsensusDay[]; dayIdx: number; setDayIdx: (i: number) => void; hours: ReturnType<typeof consensusHourly>; unit: 'F' | 'C'; hasScore: boolean; onScore: () => void }) {
+// The hour-by-hour caption, honest about how many sources are behind it.
+function hourlyCaption(models: boolean, from: string[], multi: boolean): string {
+  if (!multi) return from.length === 1 ? `From ${from[0]}, the only source with hourly data for this day right now.` : 'From the one source with hourly data for this day.';
+  return models ? 'Median of models; small text is the model range.' : `Middle of ${from.join(' and ')} each hour; small text is their range.`;
+}
+
+function DailyView({ days, dayIdx, setDayIdx, hours, hourlyFrom, models, unit, hasScore, onScore }: { days: ConsensusDay[]; dayIdx: number; setDayIdx: (i: number) => void; hours: ReturnType<typeof consensusHourly>; hourlyFrom: string[]; models: boolean; unit: 'F' | 'C'; hasScore: boolean; onScore: () => void }) {
   const d = days[dayIdx];
+  const multi = hours.some((h) => h.n > 1);
   const w = wx(d.code);
   const now = new Date();
   const curHour = dayIdx === 0 ? hours.find((h) => new Date(h.time).getHours() === now.getHours()) : undefined;
@@ -500,7 +541,7 @@ function DailyView({ days, dayIdx, setDayIdx, hours, unit, hasScore, onScore }: 
       {hours.length > 0 && (
         <View style={s.card}>
           <Text style={s.h2}>Hour by hour</Text>
-          <Text style={s.dim}>Median of models; small text is the model range.</Text>
+          <Text style={s.dim}>{hourlyCaption(models, hourlyFrom, multi)}</Text>
           <HourlyNote d={d} hours={hours} />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, paddingTop: 10 }}>
             {hours.map((h) => (
@@ -508,7 +549,7 @@ function DailyView({ days, dayIdx, setDayIdx, hours, unit, hasScore, onScore }: 
                 <Text style={s.small}>{hourName(h.time)}</Text>
                 <Text style={{ fontSize: 20 }}>{wx(h.code).icon}</Text>
                 <Text style={s.text}>{r(h.temp)}°</Text>
-                <Text style={[s.small, { color: C.dim }]}>{r(h.tMin)}–{r(h.tMax)}</Text>
+                <Text style={[s.small, { color: C.dim }]}>{h.n > 1 ? `${r(h.tMin)}–${r(h.tMax)}` : ' '}</Text>
                 <View style={{ height: 40, width: 10, justifyContent: 'flex-end', backgroundColor: C.line, borderRadius: 3 }}>
                   <View style={{ height: `${((h.pop ?? 0) / pmax) * 100}%`, backgroundColor: C.wet, borderRadius: 3 }} />
                 </View>
@@ -624,4 +665,5 @@ const s = StyleSheet.create({
   srcRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.line },
   row10: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12 },
   track: { flex: 1, height: 8, backgroundColor: C.line, borderRadius: 4, marginHorizontal: 6 },
+  notice: { color: C.text, fontSize: 13, lineHeight: 18, backgroundColor: C.card, borderRadius: 10, padding: 10, borderLeftWidth: 3, borderLeftColor: CONF.medium },
 });

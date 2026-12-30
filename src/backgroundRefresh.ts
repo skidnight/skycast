@@ -2,6 +2,8 @@
 // no push credentials, no Blaze plan. The OS decides when this runs (iOS
 // BGTaskScheduler, Android WorkManager); we ask for roughly hourly and accept
 // that iOS often runs it less. The app also refreshes on every load.
+// Background fetches never call MET Norway (its terms: no fetching while the app isn't in use) and skip
+// Open-Meteo during a refusal cooldown (openMeteoGate.ts); see refreshWidgetsInBackground.
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';

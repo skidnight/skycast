@@ -4,7 +4,7 @@
 import { consensusDaily } from '../consensus';
 import { calibrationFor } from '../scoreboard';
 import type { Place, SourceForecast } from '../sources';
-import { loadWidgetContext, type WidgetContext } from '../widgetData';
+import { loadWidgetContext, type BackgroundForecast, type WidgetContext } from '../widgetData';
 import { changeNotification, diffForecast, mergeBaseline, RATE_LIMIT_MS } from './forecastChange';
 import { alertPlaceKey, fetchNwsAlerts, isSevere, type NwsAlert } from './nws';
 import { CHANNELS, getNotificationPermission, postNow } from './notify';
@@ -74,7 +74,7 @@ export async function checkForecastChange(ctx: WidgetContext, sources: SourceFor
   return notified;
 }
 
-export async function checkAlertsInBackground(fresh: { ctx: WidgetContext; sources: SourceForecast[] } | null) {
+export async function checkAlertsInBackground(fresh: BackgroundForecast | null) {
   const settings = await loadAlertSettings();
   if (!settings.severe && !settings.forecastChange) return;
   if ((await getNotificationPermission()) !== 'granted') return;
@@ -82,7 +82,8 @@ export async function checkAlertsInBackground(fresh: { ctx: WidgetContext; sourc
   if (!ctx) return;
   await Promise.allSettled([
     settings.severe ? checkSevereAlerts(ctx.place) : Promise.resolve(0),
-    // forecast changes need the fresh forecast the widget refresh just fetched
-    settings.forecastChange && fresh ? checkForecastChange(ctx, fresh.sources) : Promise.resolve(false),
+    // forecast changes need the fresh forecast the widget refresh just fetched, with the models in it: an
+    // NWS-only forecast (Open-Meteo unavailable) would differ from the baseline just because it's thinner
+    settings.forecastChange && fresh?.modelsOk ? checkForecastChange(ctx, fresh.sources) : Promise.resolve(false),
   ]);
 }
